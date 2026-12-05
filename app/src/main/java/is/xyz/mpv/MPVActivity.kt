@@ -199,7 +199,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             prevBtn.setOnClickListener { playlistPrev() }
             nextBtn.setOnClickListener { playlistNext() }
             cycleAudioBtn.setOnClickListener { cycleAudio() }
-            cycleSubsBtn.setOnClickListener { cycleSub() }
+            cycleSubsBtn.setOnClickListener { toggleSubtitles() }
             playBtn.setOnClickListener { player.cyclePause() }
             cycleDecoderBtn.setOnClickListener { player.cycleHwdec() }
             cycleSpeedBtn.setOnClickListener { cycleSpeed() }
@@ -356,6 +356,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         player.addObserver(this)
         player.initialize(filesDir.path, cacheDir.path)
         applySavedSubtitleStyle()
+        // Subtitles on whenever a file has them: pick any track when none matches the preferred
+        // language, and load external subtitle files whose name contains the video's name.
+        MPVLib.setPropertyString("subs-fallback", "yes")
+        MPVLib.setPropertyString("sub-auto", "fuzzy")
+        MPVLib.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         playerInitialized = true
         OwlSession.playerReady = true
         qualityController = QualityPlaybackController(applicationContext) { vo -> player.setVo(vo) }
@@ -1036,7 +1041,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         // function (issue #963).
         when (event.keyCode) {
             // (no default binding)
-            KeyEvent.KEYCODE_CAPTIONS -> cycleSub()
+            KeyEvent.KEYCODE_CAPTIONS -> toggleSubtitles()
             KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> cycleAudio()
             KeyEvent.KEYCODE_INFO -> toggleControls()
             KeyEvent.KEYCODE_MENU -> openTopMenu()
@@ -1316,6 +1321,37 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun cycleAudio() = trackSwitchNotification {
         player.cycleAudio(); TrackData(player.aid, "audio")
     }
+    /** Track the user last turned off, restored by the next tap within the same file. */
+    @Volatile private var lastSubtitleId = -1
+
+    /** Tap: subtitles on/off (long-press still picks the track). */
+    private fun toggleSubtitles() {
+        val tracks = player.tracks["sub"].orEmpty().filter { it.mpvId != -1 }
+        if (tracks.isEmpty()) {
+            showToast("자막이 없습니다", true)
+            updateSubtitleButton()
+            return
+        }
+        val current = player.sid
+        if (current != -1) {
+            lastSubtitleId = current
+            player.sid = -1
+            showToast("자막 끔", true)
+        } else {
+            player.sid = tracks.firstOrNull { it.mpvId == lastSubtitleId }?.mpvId ?: tracks.first().mpvId
+            showToast("자막 켬", true)
+        }
+        updateSubtitleButton()
+    }
+
+    /** Filled icon = subtitles shown, hollow icon = off or no subtitle track. */
+    private fun updateSubtitleButton(sid: String? = MPVLib.getPropertyString("sid")) {
+        val on = !sid.isNullOrBlank() && sid != "no" && sid != "auto"
+        binding.cycleSubsBtn.setImageResource(
+            if (on) R.drawable.ic_subtitles_black_24dp else R.drawable.ic_subtitles_off_outline_24dp)
+        binding.cycleSubsBtn.contentDescription = if (on) "자막 켜짐 (누르면 끄기)" else "자막 꺼짐 (누르면 켜기)"
+    }
+
     private fun cycleSub() = trackSwitchNotification {
         player.cycleSub(); TrackData(player.sid, "sub")
     }
@@ -1842,6 +1878,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         updateScreenModeButton()
         updatePlaylistButtons()
         player.loadTracks()
+        updateSubtitleButton()
     }
 
     private fun updateAudioUI() {
@@ -2104,7 +2141,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun eventPropertyUi(property: String, dummy: Any?, metaUpdated: Boolean) {
         if (!activityIsForeground) return
         when (property) {
-            "track-list" -> player.loadTracks()
+            "track-list" -> { player.loadTracks(); updateSubtitleButton() }
             "current-tracks/audio/selected", "current-tracks/video/image" -> updateAudioUI()
             "hwdec-current" -> updateDecoderButton()
         }
@@ -2145,6 +2182,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (!activityIsForeground) return
         when (property) {
             "speed" -> updateSpeedButton()
+            "sid" -> updateSubtitleButton(value)
         }
         if (metaUpdated)
             updateMetadataDisplay()
@@ -2247,6 +2285,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         if (eventId == MpvEvent.MPV_EVENT_START_FILE) {
             currentSource = MPVLib.getPropertyString("path")
+            lastSubtitleId = -1
             sourceReachedPlayback = false
             userChangedSource = false
             val cmds = onloadCommands.toTypedArray()
