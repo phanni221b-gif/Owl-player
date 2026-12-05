@@ -259,6 +259,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private var playbackHasStarted = false
+
+    private fun applySavedSubtitleStyle() {
+        val prefs = getDefaultSharedPreferences(applicationContext)
+        val position = prefs.getInt(KEY_SUB_POS, 100).coerceIn(50, 150)
+        val scale = prefs.getFloat(KEY_SUB_SCALE, 1f).coerceIn(0.5f, 1.5f)
+        if (position != 100) MPVLib.setPropertyInt("sub-pos", position)
+        if (scale != 1f) MPVLib.setPropertyDouble("sub-scale", scale.toDouble())
+    }
     private var controlsButtonGroupBase = 0
 
     private fun balanceControlRow() {
@@ -347,6 +355,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         player.addObserver(this)
         player.initialize(filesDir.path, cacheDir.path)
+        applySavedSubtitleStyle()
         playerInitialized = true
         OwlSession.playerReady = true
         qualityController = QualityPlaybackController(applicationContext) { vo -> player.setVo(vo) }
@@ -1663,7 +1672,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private fun genericPickerDialog(
         picker: PickerDialog, @StringRes titleRes: Int, property: String,
-        restoreState: StateRestoreCallback
+        restoreState: StateRestoreCallback, onApplied: (Double) -> Unit = {}
     ) {
         val dialog = with(AlertDialog.Builder(this)) {
             setTitle(titleRes)
@@ -1675,6 +1684,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                         MPVLib.setPropertyInt(property, it.toInt())
                     else
                         MPVLib.setPropertyDouble(property, it)
+                    onApplied(it)
                 }
             }
             setNegativeButton(R.string.dialog_cancel) { dialog, _ -> dialog.cancel() }
@@ -1764,12 +1774,28 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             false
         })
 
+        // Subtitle position/size: mpv sub-pos (100 = bottom) and sub-scale, kept across sessions.
+        buttons.add(MenuItem(R.id.subPosBtn) {
+            val picker = SliderPickerDialog(50.0, 150.0, 1, R.string.owl_format_sub_position)
+            genericPickerDialog(picker, R.string.owl_sub_position, "sub-pos", restoreState) {
+                getDefaultSharedPreferences(applicationContext).edit().putInt(KEY_SUB_POS, it.toInt()).apply()
+            }
+            false
+        })
+        buttons.add(MenuItem(R.id.subScaleBtn) {
+            val picker = SliderPickerDialog(0.5, 1.5, 100, R.string.owl_format_sub_scale)
+            genericPickerDialog(picker, R.string.owl_sub_scale, "sub-scale", restoreState) {
+                getDefaultSharedPreferences(applicationContext).edit().putFloat(KEY_SUB_SCALE, it.toFloat()).apply()
+            }
+            false
+        })
+
         if (player.vid == -1)
             hiddenButtons.addAll(arrayOf(R.id.rowVideo1, R.id.rowVideo2, R.id.aspectBtn))
         if (player.aid == -1 || player.vid == -1)
             hiddenButtons.add(R.id.audioDelayBtn)
         if (player.sid == -1 && player.secondarySid == -1)
-            hiddenButtons.addAll(arrayOf(R.id.subDelayBtn, R.id.rowSubSeek))
+            hiddenButtons.addAll(arrayOf(R.id.subDelayBtn, R.id.rowSubSeek, R.id.rowSubStyle))
         /******/
 
         genericMenu(R.layout.dialog_advanced_menu, buttons, hiddenButtons, restoreState)
@@ -2369,6 +2395,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         private const val SEEK_BAR_PRECISION = 2
 
         private const val KEY_SCREEN_MODE = "owl_screen_mode"
+        private const val KEY_SUB_POS = "owl_sub_pos"
+        private const val KEY_SUB_SCALE = "owl_sub_scale"
         private const val SCREEN_MODE_FIT = "fit"
         private const val SCREEN_MODE_FILL = "fill"
         private const val SCREEN_MODE_STRETCH = "stretch"

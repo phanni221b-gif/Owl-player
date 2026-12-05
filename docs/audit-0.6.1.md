@@ -44,7 +44,7 @@ PR #8 CI note: its last `build-release` failure is the tag publish step (`docs/r
 | Prev/next balanced placement | 구현됐으나 미검증 | Fixed centering. |
 | 10 s double-tap seek, swipe seek, brightness/volume | 구현됐으나 미검증 | Unchanged. |
 | Pinch zoom + two-finger pan | 검증 완료 (math) / device feel 미검증 | See P1. |
-| Subtitle/audio track selection, subtitle delay | 구현됐으나 미검증 | Subtitle *position* adjustment has no dedicated control (mpv `sub-pos` reachable only through mpv config) — 미구현 as a UI. |
+| Subtitle/audio track selection, subtitle delay | 구현됐으나 미검증 | Subtitle position and size controls added in diagnostic.11 (mpv `sub-pos`/`sub-scale`, persisted) — 구현됐으나 미검증. |
 | Screen modes 맞춤/꽉참/늘림/100% | 구현됐으나 미검증 | "원본" (original aspect) is the same as 맞춤 in Owl; there is no separate aspect-override picker besides 늘림. |
 | Auto-rotate setting | 구현됐으나 미검증 | |
 | Resume | 검증 완료 (unit) after fix | |
