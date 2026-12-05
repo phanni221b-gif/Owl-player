@@ -8,6 +8,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -18,6 +19,8 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,7 +31,10 @@ class StorageBrowserActivity : AppCompatActivity(R.layout.activity_storage_brows
     private lateinit var scopeText: TextView
     private lateinit var swipe: SwipeRefreshLayout
     private lateinit var storageButton: Button
-    private val adapter = StorageBrowserAdapter(::openEntry)
+    private val adapter = StorageBrowserAdapter(::openEntry, ::onSelectionChanged)
+    private var fileJob: Job? = null
+    private var searchScopeLabel = ""
+    private var searchTruncated = false
 
     private var roots: List<StorageRoot> = emptyList()
     private var currentRoot: StorageRoot? = null
@@ -67,7 +73,7 @@ class StorageBrowserActivity : AppCompatActivity(R.layout.activity_storage_brows
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         OwlSession.attach(this) {
-            browseJob?.cancel(); launchJob?.cancel(); activeVideo = null; activePlaylist = emptyList()
+            browseJob?.cancel(); launchJob?.cancel(); fileJob?.cancel(); activeVideo = null; activePlaylist = emptyList()
         }
         SystemBarInsets.apply(findViewById(R.id.storageBrowserRoot))
 
@@ -86,7 +92,12 @@ class StorageBrowserActivity : AppCompatActivity(R.layout.activity_storage_brows
         storageButton.setOnClickListener { showStorageMenu() }
         findViewById<Button>(R.id.storageBrowserFolderModeButton).setOnClickListener { finish() }
         swipe.setOnRefreshListener { refreshCurrent() }
-        onBackPressedDispatcher.addCallback(this) { navigateBack() }
+        findViewById<View>(R.id.storageBrowserSelectionClose).setOnClickListener { adapter.clearSelection() }
+        findViewById<View>(R.id.storageBrowserSelectAll).setOnClickListener { adapter.selectAll() }
+        findViewById<View>(R.id.storageBrowserDeleteSelected).setOnClickListener { confirmDeleteSelected() }
+        onBackPressedDispatcher.addCallback(this) {
+            if (adapter.isSelectionMode()) adapter.clearSelection() else navigateBack()
+        }
 
         roots = StorageBrowser.roots(this)
         val requestedRoot = intent.getStringExtra(EXTRA_ROOT_PATH)
@@ -188,6 +199,7 @@ class StorageBrowserActivity : AppCompatActivity(R.layout.activity_storage_brows
         } ?: "전체 저장소"
         scopeText.text = "검색 범위: $scope 이하"
         scopeText.visibility = View.VISIBLE
+        searchScopeLabel = scope
 
         browseJob = lifecycleScope.launch {
             try {
@@ -197,14 +209,63 @@ class StorageBrowserActivity : AppCompatActivity(R.layout.activity_storage_brows
                     adapter.submitList(result.entries)
                     emptyText.visibility = if (result.entries.isEmpty()) View.VISIBLE else View.GONE
                     if (result.entries.isEmpty()) emptyText.text = "검색 결과가 없습니다."
-                    scopeText.text = buildString {
-                        append("검색 범위: $scope 이하 · ${result.entries.size}개")
-                        if (result.truncated) append(" · 최대 ${StorageBrowser.MAX_SEARCH_RESULTS}개 표시")
-                    }
+                    searchTruncated = result.truncated
+                    updateSearchScope()
                 }
             } finally {
                 if (coroutineContext[Job] === browseJob) swipe.isRefreshing = false
             }
+        }
+    }
+
+    private fun updateSearchScope() {
+        scopeText.text = buildString {
+            append("검색 범위: $searchScopeLabel 이하 · ${displayedEntries.size}개")
+            if (searchTruncated) append(" · 최대 ${StorageBrowser.MAX_SEARCH_RESULTS}개 표시")
+        }
+    }
+
+    private fun onSelectionChanged(count: Int) {
+        val selecting = count > 0
+        findViewById<View>(R.id.storageBrowserToolbar).visibility = if (selecting) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.storageBrowserControls).visibility = if (selecting) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.storageBrowserSelectionBar).visibility = if (selecting) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.storageBrowserSelectionCount).text = "${count}개 선택"
+        if (::swipe.isInitialized) swipe.isEnabled = !selecting
+    }
+
+    private fun confirmDeleteSelected() {
+        val selected = adapter.selectedVideos()
+        if (selected.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("정말 삭제하겠습니까?")
+            .setMessage("선택한 ${selected.size}개 동영상을 휴지통으로 이동하지 않고 완전히 삭제합니다.\n\n삭제 후에는 복구할 수 없습니다.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("완전 삭제") { _, _ -> performDelete(selected) }
+            .show()
+    }
+
+    private fun performDelete(selected: List<MediaVideo>) {
+        if (OwlSession.ending || isFinishing || isDestroyed || fileJob?.isActive == true) return
+        Toast.makeText(this, "완전 삭제 중…", Toast.LENGTH_SHORT).show()
+        browseJob?.cancel()
+        fileJob = lifecycleScope.launch {
+            val (result, gone) = withContext(Dispatchers.IO) {
+                val job = currentCoroutineContext()[Job]!!
+                val result = OwlFileOperations.deleteVideos(this@StorageBrowserActivity, selected) { job.ensureActive() }
+                // Only entries whose file is really gone leave the list and lose their resume position.
+                val gone = selected.filter { video -> video.path?.takeIf { it.isNotBlank() }?.let { !File(it).exists() } ?: false }
+                gone.forEach { PlaybackHistory.clear(this@StorageBrowserActivity, it) }
+                result to gone.mapNotNull { it.path }.toSet()
+            }
+            if (isDestroyed || isFinishing) return@launch
+            adapter.clearSelection()
+            displayedEntries = displayedEntries.filterNot { it.kind == BrowserEntryKind.VIDEO && it.path in gone }
+            adapter.submitList(displayedEntries)
+            emptyText.visibility = if (displayedEntries.isEmpty()) View.VISIBLE else View.GONE
+            if (displayedEntries.isEmpty()) emptyText.text = if (searchQuery.isNullOrBlank()) "표시할 폴더나 동영상이 없습니다." else "검색 결과가 없습니다."
+            if (!searchQuery.isNullOrBlank()) updateSearchScope()
+            Toast.makeText(this@StorageBrowserActivity, result.message("삭제"), Toast.LENGTH_LONG).show()
         }
     }
 
