@@ -10,8 +10,9 @@ Do not stop at a branch, a PR or an Actions artifact.
    State plainly whether the build is a finished release or diagnostic, and what still needs device verification.
 3. If a protected file listed in `.github/workflows/release-apv.yml` changes on purpose, update its SHA-256 there
    and explain why in the commit.
-4. Push the work, then create the branch `maintenance/release-v<versionName>` from that commit
-   (the GitHub API works when tag pushes are refused). The "Release Owl" workflow builds, signs, tags
+4. Push the work, then create the branch `maintenance/release-v<versionName>` from that commit:
+   `git push origin HEAD:refs/heads/maintenance/release-v<versionName>` (tag pushes and API branch
+   creation are refused in cloud sessions; a branch push works). The "Release Owl" workflow builds, signs, tags
    `v<versionName>` and publishes the release. Never reuse or replace an existing tag.
 5. Wait for the run, confirm the release has the APK, and give the owner the direct link:
    https://github.com/phanni221b-gif/Owl-player/releases/tag/v<versionName>
