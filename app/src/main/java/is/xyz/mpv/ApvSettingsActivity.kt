@@ -100,15 +100,15 @@ class ApvSettingsActivity : AppCompatActivity(R.layout.activity_apv_settings) {
     }
 
     private fun configureAiMaxModel(prefs: android.content.SharedPreferences) {
-        val button = findViewById<android.widget.Button>(R.id.aiMaxModel)
+        val button = findViewById<android.widget.TextView>(R.id.aiMaxModel)
         val choices = NeuralModel.aiMaxChoices
         val names = listOf("FSRCNNX 16 (기존)", "ArtCNN 부드럽게 — 노이즈 제거 (시험)", "ArtCNN 선명 — 노이즈 제거 + 선명 (시험)")
         fun update() {
             val index = choices.indexOf(NeuralModel.aiMaxModel(prefs.getString(QualityPreferences.AI_MODEL, null)))
-            button.text = "AI Max 모델: " + names[index]
+            button.text = "AI Max 모델 · 눌러서 변경\n" + names[index]
         }
         update()
-        button.setOnClickListener {
+        findViewById<android.view.View>(R.id.aiMaxModelRow).setOnClickListener {
             val current = choices.indexOf(NeuralModel.aiMaxModel(prefs.getString(QualityPreferences.AI_MODEL, null)))
             android.app.AlertDialog.Builder(this).setTitle("AI Max 모델")
                 .setSingleChoiceItems(names.toTypedArray(), current) { dialog, which ->
