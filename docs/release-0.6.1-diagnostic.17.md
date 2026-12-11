@@ -1,4 +1,4 @@
-# Owl 0.6.1-diagnostic.15
+# Owl 0.6.1-diagnostic.17
 
 Diagnostic build.
 
@@ -10,4 +10,4 @@ Diagnostic build.
 - Move itself (file operations and protected-folder rules) is unchanged.
 - Verified: `MoveDestinationRulesTest` and `FolderTreeTest` unit tests. Still to verify on the device: browsing internal storage and an SSD, breadcrumbs, new folder on exFAT, rotation, and the check marks.
 
-Includes everything in 0.6.1-diagnostic.14.
+Includes everything in 0.6.1-diagnostic.16 (upscaling badge, AI/Ultra compare, ArtCNN models).
