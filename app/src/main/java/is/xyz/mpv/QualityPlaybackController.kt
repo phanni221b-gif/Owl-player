@@ -42,6 +42,11 @@ internal class QualityPlaybackController(context: Context, private val selectRen
     private val recordSource = OwlDiagnostics.rendererSourceRecorder()
     private val sourceTrace = RendererSourceTrace()
     private var geometry = "unavailable"
+    private var comparing = false
+    private var activeShaderPath: String? = null
+    private var lastFallbackCode: String? = null
+    /** Main-thread callback with the on-screen badge text (null hides it). */
+    var onBadge: ((String?) -> Unit)? = null
     @Volatile private var logContext = RendererAttemptContext(0,0,null,RendererAttemptPhase.IDLE)
     private var pendingFailure: Pair<RendererAttemptContext,RendererFailure>? = null
     private val failureFlush = Runnable {
@@ -83,6 +88,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
                     configuration = QualityPreferences.read(app)
                     managedQuality = managedQuality || configuration.needsGpuNext || configuration != previous
                     effective = configuration.base; shaderStatus = "not_requested"; renderer = null; geometry = "unavailable"
+                    comparing = false; activeShaderPath = null; lastFallbackCode = null
                     if (managedQuality) MPVLib.setOptionString("glsl-shaders", "")
                     val wantGpuNext = configuration.needsGpuNext || prefs.getBoolean("gpu_next", false)
                     if (wantGpuNext != preferredGpuNext) {
@@ -100,6 +106,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> performanceGuard.reset()
                 MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                     generation++; attemptNumber++; metadataJob?.cancel(); confirmation?.cancel(); attempted = null
+                    comparing = false; activeShaderPath = null; onBadge?.invoke(null)
                     pendingFailure = null; handler.removeCallbacks(failureFlush); phase(RendererAttemptPhase.IDLE)
                 }
             }
@@ -141,8 +148,8 @@ internal class QualityPlaybackController(context: Context, private val selectRen
         while (!closed && token == generation) {
             val mode = chain.current ?: run { shaderStatus = "quality_options_failed_playback_retained"; report(); return }
             val rejected = QualityPolicy().rejection(mode, source!!, MPVLib.getPropertyString("current-vo") == "gpu-next")
-            if (rejected != null) { chain.fail(rejected); continue }
-            attempted = mode; attemptNumber++; RendererInspection.reset()
+            if (rejected != null) { chain.fail(rejected); lastFallbackCode = rejected; continue }
+            attempted = mode; attemptNumber++; RendererInspection.reset(); comparing = false; activeShaderPath = null
             val attempt = attemptNumber
             pendingFailure = null; handler.removeCallbacks(failureFlush); phase(RendererAttemptPhase.OPTIONS)
             confirmation?.cancel()
@@ -154,7 +161,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             for ((name, value) in QualityPlaybackOptions.options(mode, prefs, mode == configuration.base)) {
                 if (MPVLib.setOptionString(name, value) < 0) { failedOption = name; break }
             }
-            if (failedOption != null) { chain.fail("option_rejected_" + failedOption); shaderStatus = "option_failed"; report(); continue }
+            if (failedOption != null) { chain.fail("option_rejected_" + failedOption); lastFallbackCode = "option_rejected"; shaderStatus = "option_failed"; report(); continue }
             effective = if (mode.neural) QualityMode.ULTRA else mode
             if (!mode.neural) { shaderStatus = "not_requested"; phase(RendererAttemptPhase.BASELINE); report(); return }
             val required = upscaleRequired()
@@ -166,7 +173,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             val model = NeuralModel.forMode(mode)
             val file = try { NeuralAssets.install(app, model) }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { chain.fail("model_integrity_or_install_failed"); shaderStatus = "load_failed"; report(); continue }
+            catch (_: Exception) { chain.fail("model_integrity_or_install_failed"); lastFallbackCode = "model_integrity_or_install_failed"; shaderStatus = "load_failed"; report(); continue }
             scope.coroutineContext.ensureActive()
             if (closed || token != generation || attempt != attemptNumber) return
             val stillRequired = upscaleRequired()
@@ -177,8 +184,9 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             phase(RendererAttemptPhase.SHADER_SUBMITTED)
             recordSource(logContext, "submit geometry=" + geometry)
             if (MPVLib.setOptionString("glsl-shaders", file.absolutePath) < 0) {
-                chain.fail("shader_option_rejected"); shaderStatus = "load_failed"; report(); continue
+                chain.fail("shader_option_rejected"); lastFallbackCode = "shader_option_rejected"; shaderStatus = "load_failed"; report(); continue
             }
+            activeShaderPath = file.absolutePath
             shaderStatus = "awaiting_render_confirmation"; phase(RendererAttemptPhase.RENDER_CONFIRM); report()
             startConfirmation(token, attempt, mode)
             return
@@ -202,6 +210,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
         phase(RendererAttemptPhase.BASELINE)
         RendererInspection.reset()
         renderer = null
+        comparing = false; activeShaderPath = null
         MPVLib.setOptionString("glsl-shaders", "")
         effective = QualityMode.ULTRA
         shaderStatus = if (required == false) "bypassed_no_upscale" else "awaiting_output_geometry"
@@ -267,6 +276,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
         attemptNumber++
         confirmation?.cancel(); confirmation = null
         fallback?.fail(reason)
+        lastFallbackCode = reason; comparing = false; activeShaderPath = null
         shaderStatus = "load_failed"; report()
         scope.launch { applyCandidate(token) }
     }
@@ -297,7 +307,29 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             }
         }
     }
+    private fun badgeState() = QualityBadgeState(fallback?.candidates?.firstOrNull(), attempted, effective,
+        shaderStatus, lastFallbackCode, comparing)
+
+    /**
+     * A/B compare: while [on], the confirmed CNN shader is removed so the picture is exactly the Ultra
+     * pipeline the model runs on top of. Returns false (and changes nothing) unless a model is confirmed.
+     */
+    fun setComparing(on: Boolean): Boolean {
+        if (closed) return false
+        if (on == comparing) return true
+        if (on && !QualityBadge.comparable(badgeState())) return false
+        val path = activeShaderPath ?: return false
+        comparing = on
+        MPVLib.setOptionString("glsl-shaders", if (on) "" else path)
+        // Re-enabling recompiles the hook; never count that hitch, or the compare itself, as model frame loss.
+        performanceGuard.reset()
+        recordSource(logContext, "ab_compare=" + (if (on) "model_off" else "model_on") + ", geometry=" + geometry)
+        report()
+        return true
+    }
+
     private fun report() {
+        onBadge?.invoke(QualityBadge.text(badgeState()))
         val metadata = source
         val neural = attempted?.neural == true
         val backend = if (!neural) "none" else if (shaderStatus == "loaded_and_rendered") "GPU" else "GPU requested/unconfirmed"
@@ -309,7 +341,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             ", base=" + configuration.base.label + ", requested=" + (fallback?.candidates?.firstOrNull()?.label ?: configuration.base.label) +
             ", effective=" + effective.label + ", Neural/AI backend=" + backend +
             ", model=" + (if (neural) "FSRCNNX x2 " + NeuralModel.forMode(attempted!!).channels + " channels" else "none") +
-            ", shader=" + shaderStatus + ", bypass=" + (shaderStatus == "bypassed_no_upscale") + ", fallback=" + (fallback?.reasons?.isNotEmpty() == true) +
+            ", shader=" + shaderStatus + ", ab-compare=" + comparing + ", bypass=" + (shaderStatus == "bypassed_no_upscale") + ", fallback=" + (fallback?.reasons?.isNotEmpty() == true) +
             ", reasons=" + fallback?.reasons.orEmpty().joinToString("; ") +
             ", output-geometry=" + geometry + ", renderer-pass-avg-ns=" + (renderer?.averageNs ?: "n/a")
         )
