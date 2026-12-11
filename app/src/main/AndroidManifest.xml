@@ -205,6 +205,11 @@
             android:exported="false" />
 
         <activity
+            android:name=".MoveDestinationActivity"
+            android:theme="@style/FilePickerTheme"
+            android:exported="false" />
+
+        <activity
             android:name=".FilePickerActivity"
             android:configChanges="orientation|screenSize"
             android:screenOrientation="behind"

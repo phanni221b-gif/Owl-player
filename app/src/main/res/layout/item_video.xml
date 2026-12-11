@@ -24,6 +24,15 @@
             android:scaleType="centerCrop"
             android:contentDescription="영상 썸네일" />
 
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="top|start"
+            android:layout_margin="4dp"
+            android:contentDescription="@null"
+            android:duplicateParentState="true"
+            android:src="@drawable/owl_selection_check" />
+
         <ProgressBar
             android:id="@+id/videoProgress"
             style="?android:attr/progressBarStyleHorizontal"
