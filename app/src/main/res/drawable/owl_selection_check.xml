@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Check mark shown on a selected grid/list item; the item's activated state drives it. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_activated="true" android:drawable="@drawable/ic_check_circle_24dp" />
+    <item android:drawable="@android:color/transparent" />
+</selector>

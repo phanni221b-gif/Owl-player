@@ -475,13 +475,10 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
         pendingMoveFolders = selected
         val defaultPath = selected.firstOrNull()?.videos?.firstOrNull()?.path
             ?.let(::File)?.parentFile?.parentFile?.absolutePath
-        val intent = Intent(this, FilePickerActivity::class.java).apply {
-            putExtra("skip", FilePickerActivity.FILE_PICKER)
-            putExtra("allow_dir", true)
-            putExtra("title", "이동할 폴더 선택")
-            if (!defaultPath.isNullOrBlank()) putExtra("default_path", defaultPath)
-        }
-        moveDestinationLauncher.launch(intent)
+        val sourceDirs = selected.mapNotNull { OwlFileOperations.folderDirectory(it)?.absolutePath }
+        val parents = sourceDirs.mapNotNull { File(it).parent }
+        moveDestinationLauncher.launch(MoveDestinationActivity.intent(
+            this, selected.size, defaultPath, parents, sourceDirs))
     }
 
     private fun performFolderMove(selected: List<MediaFolder>, destination: File) {
