@@ -21,6 +21,13 @@
             android:src="@drawable/nnf_ic_folder_black_48dp"
             app:tint="?attr/colorPrimary"
             android:scaleType="centerInside" />
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="top|start"
+            android:contentDescription="@null"
+            android:duplicateParentState="true"
+            android:src="@drawable/owl_selection_check" />
         <TextView
             android:id="@+id/folderUnseenBadge"
             android:layout_width="26dp"

@@ -15,7 +15,10 @@ data class MediaFolder(
     val key: String,
     val name: String,
     val videos: MutableList<MediaVideo> = mutableListOf(),
-    val storageLabel: String = ""
+    val storageLabel: String = "",
+    /** Set only for library tree entries that group the video folders below this directory. */
+    val branchPath: String? = null,
+    val subfolderCount: Int = 0
 ) {
     val newestModifiedSeconds: Long
         get() = videos.maxOfOrNull { it.modifiedSeconds } ?: 0L

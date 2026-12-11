@@ -78,13 +78,15 @@ class FolderAdapter(
     }
 
     fun selectAllVisible() {
-        val changed = visibleItems.map { it.key }.filterNot { it in selectedKeys }.toSet()
+        // Tree branches group other folders; only real video folders can be selected.
+        val changed = visibleItems.filterNot(FolderTree::isBranch).map { it.key }.filterNot { it in selectedKeys }.toSet()
         selectedKeys.addAll(changed)
         updateSelection(changed)
         onSelectionChanged(selectedKeys.size)
     }
 
     private fun toggleSelection(item: MediaFolder) {
+        if (FolderTree.isBranch(item)) return
         if (!selectedKeys.add(item.key)) selectedKeys.remove(item.key)
         updateSelection(setOf(item.key))
         onSelectionChanged(selectedKeys.size)
@@ -135,16 +137,18 @@ class FolderAdapter(
         fun bind(item: MediaFolder) {
             bindUnseen(item)
             title.text = item.name
-            count.text = if (item.storageLabel.isBlank()) {
-                "${item.videos.size} 비디오"
+            val videos = if (FolderTree.isBranch(item)) {
+                "하위 폴더 ${item.subfolderCount}개 · ${item.videos.size} 비디오"
             } else {
-                "${item.storageLabel} · ${item.videos.size} 비디오"
+                "${item.videos.size} 비디오"
             }
+            count.text = if (item.storageLabel.isBlank()) videos else "${item.storageLabel} · $videos"
             itemView.isActivated = selectedKeys.contains(item.key)
             itemView.setOnClickListener {
                 if (isSelectionMode()) toggleSelection(item) else onClick(item)
             }
             itemView.setOnLongClickListener {
+                if (FolderTree.isBranch(item)) return@setOnLongClickListener false
                 toggleSelection(item)
                 true
             }

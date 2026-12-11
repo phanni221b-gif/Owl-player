@@ -298,13 +298,8 @@ class FolderActivity : AppCompatActivity(R.layout.activity_folder) {
         if (selected.isEmpty()) return
         pendingMoveVideos = selected
         val defaultPath = selected.firstOrNull()?.path?.let(::File)?.parentFile?.absolutePath
-        val intent = Intent(this, FilePickerActivity::class.java).apply {
-            putExtra("skip", FilePickerActivity.FILE_PICKER)
-            putExtra("allow_dir", true)
-            putExtra("title", "이동할 폴더 선택")
-            if (!defaultPath.isNullOrBlank()) putExtra("default_path", defaultPath)
-        }
-        moveDestinationLauncher.launch(intent)
+        val parents = selected.mapNotNull { it.path?.let(::File)?.parent }
+        moveDestinationLauncher.launch(MoveDestinationActivity.intent(this, selected.size, defaultPath, parents))
     }
 
     private fun performVideoMove(selected: List<MediaVideo>, destination: File) {
