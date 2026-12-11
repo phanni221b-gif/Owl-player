@@ -302,6 +302,8 @@
                 android:contentDescription="화질 상태. 길게 누르면 AI를 끈 화면과 비교"
                 android:gravity="center_vertical"
                 android:maxLines="1"
+                android:ellipsize="end"
+                android:maxWidth="320dp"
                 android:paddingStart="10dp"
                 android:paddingEnd="8dp"
                 android:textColor="@android:color/white"

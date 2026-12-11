@@ -140,6 +140,10 @@
                 android:src="@drawable/ic_settings_black_24dp" app:tint="?android:attr/textColorPrimary" android:contentDescription="AI Max 적용 해상도 설정"
                 android:background="?attr/selectableItemBackgroundBorderless" />
         </LinearLayout>
+        <Button android:id="@+id/aiMaxModel" style="?android:attr/borderlessButtonStyle"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+            android:paddingStart="24dp" android:paddingEnd="24dp" android:gravity="start|center_vertical"
+            android:textAllCaps="false" android:text="AI Max 모델: FSRCNNX 16" />
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:paddingStart="24dp" android:paddingEnd="24dp" android:paddingBottom="8dp"
             android:text="겹치는 해상도에서는 AI Max가 우선합니다. HDR 또는 실제 확대가 없는 영상은 Ultra로 전환합니다. 설정은 다음 영상부터 적용됩니다."

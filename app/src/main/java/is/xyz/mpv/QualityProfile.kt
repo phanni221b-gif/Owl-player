@@ -26,7 +26,8 @@ data class SourceVideo(val width: Int, val height: Int, val fps: Double?, val hd
 }
 
 data class QualityConfiguration(val base: QualityMode = QualityMode.BALANCED,
-    val neural: Set<ResolutionBucket> = emptySet(), val aiMax: Set<ResolutionBucket> = emptySet()) {
+    val neural: Set<ResolutionBucket> = emptySet(), val aiMax: Set<ResolutionBucket> = emptySet(),
+    val aiMaxModel: String = NeuralModel.FSRCNNX_16) {
     init { require(!base.neural) }
     val needsGpuNext get() = base == QualityMode.ULTRA || neural.isNotEmpty() || aiMax.isNotEmpty()
     fun candidates(source: SourceVideo): List<QualityMode> {

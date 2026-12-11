@@ -61,7 +61,7 @@ class QualityProfileTest {
     }
     @Test fun shippedModelsHaveExpectedChecksumsAndDamagedAssetsAreRejected() {
         val assets = listOf(File("src/main/assets/neural"), File("app/src/main/assets/neural")).first { it.isDirectory }
-        for (model in listOf(NeuralModel.neural,NeuralModel.aiMax)) {
+        for (model in listOf(NeuralModel.neural,NeuralModel.aiMax,NeuralModel.artDn,NeuralModel.artDs)) {
             val bytes = File(assets,model.file).readBytes()
             assertTrue(model.verifies(bytes)); bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
             assertFalse(model.verifies(bytes))
@@ -81,5 +81,17 @@ class QualityProfileTest {
         assertFalse(pending.neural8); assertFalse(pending.neural16)
         val loaded = RenderPassSummary.parse("n8=0,n16=1,passes=12,avg_ns=12500")!!
         assertTrue(loaded.neural16); assertFalse(loaded.neural8); assertEquals(12500L,loaded.averageNs)
+    }
+    @Test fun eachModelIsConfirmedOnlyByItsOwnReconstructionPass() {
+        val art = RenderPassSummary.parse("id=3,n8=0,n16=0,art=1,passes=30,avg_ns=9000")!!
+        val fsr16 = RenderPassSummary.parse("n8=0,n16=1,passes=32,avg_ns=9000")!!
+        assertTrue(art.art); assertFalse(fsr16.art)
+        assertTrue(NeuralModel.artDn.matches(art)); assertTrue(NeuralModel.artDs.matches(art))
+        assertFalse(NeuralModel.aiMax.matches(art)); assertFalse(NeuralModel.neural.matches(art))
+        assertTrue(NeuralModel.aiMax.matches(fsr16)); assertFalse(NeuralModel.artDn.matches(fsr16))
+        assertEquals(NeuralModel.aiMax, NeuralModel.aiMaxModel(null))
+        assertEquals(NeuralModel.aiMax, NeuralModel.aiMaxModel("unknown"))
+        assertEquals(NeuralModel.artDn, NeuralModel.forMode(QualityMode.AI_MAX, NeuralModel.ARTCNN_DN))
+        assertEquals(NeuralModel.neural, NeuralModel.forMode(QualityMode.NEURAL, NeuralModel.ARTCNN_DN))
     }
 }

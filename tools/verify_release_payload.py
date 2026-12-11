@@ -8,6 +8,10 @@ with zipfile.ZipFile(apk) as archive:
     for model in manifest['models']:
         for name, expected in ((model['file'],model['sha256']),(model['upstreamFile'],model['upstreamSha256'])):
             assert hashlib.sha256(archive.read(prefix+name)).hexdigest() == expected
+    for model in json.loads(archive.read(prefix+'artcnn.json'))['models']:
+        for name, expected in ((model['file'],model['sha256']),(model['upstreamFile'],model['upstreamSha256'])):
+            assert hashlib.sha256(archive.read(prefix+name)).hexdigest() == expected
+    assert b'Permission is hereby granted' in archive.read(prefix+'ArtCNN-LICENSE.txt')
     assert len(archive.read(prefix+'COPYING.LESSER'))>7000
     assert len(archive.read(prefix+'COPYING'))>30000
     attribution = archive.read(prefix+'ATTRIBUTION.txt').decode()

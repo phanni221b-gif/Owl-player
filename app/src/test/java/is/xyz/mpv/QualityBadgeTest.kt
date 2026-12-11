@@ -40,4 +40,11 @@ class QualityBadgeTest {
         assertEquals("Balanced · 대체됨 (gpu-next 없음)", QualityBadge.text(
             state(QualityMode.ULTRA, QualityMode.BALANCED, QualityMode.BALANCED, "not_requested", "gpu_next_unavailable")))
     }
+
+    @Test fun artCnnIsNamedOnTheBadge() {
+        assertEquals("AI Max · ArtCNN 부드럽게 작동 중 · 길게 눌러 비교", QualityBadge.text(
+            QualityBadgeState(QualityMode.AI_MAX, QualityMode.AI_MAX, QualityMode.AI_MAX, "loaded_and_rendered", null, false, "ArtCNN 부드럽게")))
+        assertEquals("Ultra · AI 대체됨 (끊김 감지)", QualityBadge.text(
+            QualityBadgeState(QualityMode.AI_MAX, QualityMode.ULTRA, QualityMode.ULTRA, "not_requested", "performance_frame_drops", false, null)))
+    }
 }

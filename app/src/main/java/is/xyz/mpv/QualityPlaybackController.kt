@@ -170,7 +170,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
                 return
             }
             shaderStatus = "model_loading"; phase(RendererAttemptPhase.MODEL_INSTALL); report()
-            val model = NeuralModel.forMode(mode)
+            val model = NeuralModel.forMode(mode, configuration.aiMaxModel)
             val file = try { NeuralAssets.install(app, model) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { chain.fail("model_integrity_or_install_failed"); lastFallbackCode = "model_integrity_or_install_failed"; shaderStatus = "load_failed"; report(); continue }
@@ -229,9 +229,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
                 RendererInspection.request()
                 val sample = RendererInspection.latest()
                 renderer = RenderPassSummary.parse(sample)
-                val matched = renderer?.let {
-                    if (mode == QualityMode.AI_MAX) it.neural16 && !it.neural8 else it.neural8 && !it.neural16
-                } == true
+                val matched = renderer?.let { NeuralModel.forMode(mode, configuration.aiMaxModel).matches(it) } == true
                 if (required == true && matched) {
                     effective = mode
                     shaderStatus = "loaded_and_rendered"
@@ -308,7 +306,8 @@ internal class QualityPlaybackController(context: Context, private val selectRen
         }
     }
     private fun badgeState() = QualityBadgeState(fallback?.candidates?.firstOrNull(), attempted, effective,
-        shaderStatus, lastFallbackCode, comparing)
+        shaderStatus, lastFallbackCode, comparing,
+        attempted?.let { NeuralModel.forMode(it, configuration.aiMaxModel).badgeName }?.takeIf { attempted == QualityMode.AI_MAX })
 
     /**
      * A/B compare: while [on], the confirmed CNN shader is removed so the picture is exactly the Ultra
@@ -340,7 +339,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             ", bucket=" + (metadata?.bucket?.name ?: "unknown") +
             ", base=" + configuration.base.label + ", requested=" + (fallback?.candidates?.firstOrNull()?.label ?: configuration.base.label) +
             ", effective=" + effective.label + ", Neural/AI backend=" + backend +
-            ", model=" + (if (neural) "FSRCNNX x2 " + NeuralModel.forMode(attempted!!).channels + " channels" else "none") +
+            ", model=" + (if (neural) NeuralModel.forMode(attempted!!, configuration.aiMaxModel).label else "none") +
             ", shader=" + shaderStatus + ", ab-compare=" + comparing + ", bypass=" + (shaderStatus == "bypassed_no_upscale") + ", fallback=" + (fallback?.reasons?.isNotEmpty() == true) +
             ", reasons=" + fallback?.reasons.orEmpty().joinToString("; ") +
             ", output-geometry=" + geometry + ", renderer-pass-avg-ns=" + (renderer?.averageNs ?: "n/a")

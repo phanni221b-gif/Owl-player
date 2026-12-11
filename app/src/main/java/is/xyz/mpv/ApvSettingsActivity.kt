@@ -59,10 +59,16 @@ class ApvSettingsActivity : AppCompatActivity(R.layout.activity_apv_settings) {
 
         configureNeuralRow(false, prefs)
         configureNeuralRow(true, prefs)
+        configureAiMaxModel(prefs)
         findViewById<android.view.View>(R.id.neuralAttribution).setOnClickListener {
-            android.app.AlertDialog.Builder(this).setTitle("FSRCNNX · GPU")
+            android.app.AlertDialog.Builder(this).setTitle("FSRCNNX · ArtCNN · GPU")
                 .setMessage(assets.open("neural/ATTRIBUTION.txt").bufferedReader().use { it.readText() })
                 .setPositiveButton("닫기", null)
+                .setNegativeButton("ArtCNN · MIT") { _, _ ->
+                    android.app.AlertDialog.Builder(this).setTitle("ArtCNN · MIT License")
+                        .setMessage(assets.open("neural/ArtCNN-LICENSE.txt").bufferedReader().use { it.readText() })
+                        .setPositiveButton("닫기", null).show()
+                }
                 .setNeutralButton("LGPLv3 / GPLv3") { _, _ ->
                     val text = listOf("COPYING.LESSER", "COPYING").joinToString("\n\n") { file ->
                         assets.open("neural/" + file).bufferedReader().use { it.readText() }
@@ -90,6 +96,25 @@ class ApvSettingsActivity : AppCompatActivity(R.layout.activity_apv_settings) {
                 .putString(KEY_DECODER_MODE, mode)
                 .putBoolean("hardware_decoding", mode != DECODER_SW)
                 .apply()
+        }
+    }
+
+    private fun configureAiMaxModel(prefs: android.content.SharedPreferences) {
+        val button = findViewById<android.widget.Button>(R.id.aiMaxModel)
+        val choices = NeuralModel.aiMaxChoices
+        val names = listOf("FSRCNNX 16 (기존)", "ArtCNN 부드럽게 — 노이즈 제거 (시험)", "ArtCNN 선명 — 노이즈 제거 + 선명 (시험)")
+        fun update() {
+            val index = choices.indexOf(NeuralModel.aiMaxModel(prefs.getString(QualityPreferences.AI_MODEL, null)))
+            button.text = "AI Max 모델: " + names[index]
+        }
+        update()
+        button.setOnClickListener {
+            val current = choices.indexOf(NeuralModel.aiMaxModel(prefs.getString(QualityPreferences.AI_MODEL, null)))
+            android.app.AlertDialog.Builder(this).setTitle("AI Max 모델")
+                .setSingleChoiceItems(names.toTypedArray(), current) { dialog, which ->
+                    prefs.edit().putString(QualityPreferences.AI_MODEL, choices[which].key).apply()
+                    update(); dialog.dismiss()
+                }.setNegativeButton("취소", null).show()
         }
     }
 

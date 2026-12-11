@@ -23,6 +23,11 @@ int main() {
     first_values[0] = string_node("Owl FSRCNNX 16 RGB reconstruction");
     first_values[1] = int_node(LLONG_MAX);
     result = owl_render_pass_stats(root); assert(result.neural16 && !result.neural8 && result.average_ns == LLONG_MAX);
+    first_values[0] = string_node("Owl ArtCNN C4F16 DN (Depth-To-Space)");
+    result = owl_render_pass_stats(root); assert(!result.art && !result.neural16 && !result.neural8);
+    first_values[0] = string_node("Owl ArtCNN RGB reconstruction (DN)");
+    result = owl_render_pass_stats(root); assert(result.art && !result.neural16 && !result.neural8);
+    first_values[0] = string_node("Owl FSRCNNX 16 RGB reconstruction");
     mpv_node_list empty_fresh = {0, nullptr, nullptr};
     mpv_node both_values[] = {list_node(MPV_FORMAT_NODE_ARRAY, &empty_fresh), list_node(MPV_FORMAT_NODE_ARRAY, &fresh)};
     char *both_keys[] = {const_cast<char *>("fresh"), const_cast<char *>("redraw")};

@@ -40,8 +40,9 @@ export async function compile(source, compiler = 'glslangValidator') {
 
 export async function validate(compiler = 'glslangValidator') {
   let count = 0;
-  for (const channels of [8, 16]) {
-    const source = await fs.readFile(path.join(assets, 'Owl-FSRCNNX-' + channels + '.glsl'), 'utf8');
+  for (const channels of [8, 16, 'ArtCNN-C4F16-DN', 'ArtCNN-C4F16-DS']) {
+    const file = typeof channels === 'number' ? 'Owl-FSRCNNX-' + channels + '.glsl' : 'Owl-' + channels + '.glsl';
+    const source = await fs.readFile(path.join(assets, file), 'utf8');
     const passes = source.split('//!HOOK MAIN').slice(1);
     for (const [index, pass] of passes.entries()) {
       const body = pass.split('\n').filter(line => !line.startsWith('//!')).join('\n');
@@ -50,7 +51,7 @@ export async function validate(compiler = 'glslangValidator') {
         for (const external of binds.includes('HOOKED') ? [false, true] : [false]) {
           const run = await compile(prelude(version, binds, external) + body +
             '\nout vec4 outputColor;\nvoid main() { outputColor = hook(); }\n', compiler);
-          if (run.status !== 0) throw Error('FSRCNNX ' + channels + ' hook ' + index + ' ES ' + version +
+          if (run.status !== 0) throw Error(String(channels) + ' hook ' + index + ' ES ' + version +
             (external ? ' external HOOKED' : '') + ': ' + (run.stdout || '') + (run.stderr || '') + (run.error || ''));
           count++;
         }

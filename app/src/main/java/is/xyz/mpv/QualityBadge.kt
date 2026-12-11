@@ -10,7 +10,9 @@ internal data class QualityBadgeState(
     val effective: QualityMode,
     val shaderStatus: String,
     val lastFallbackReason: String?,
-    val comparing: Boolean = false
+    val comparing: Boolean = false,
+    /** Non-default AI Max model (e.g. "ArtCNN 부드럽게"); null for FSRCNNX. */
+    val modelName: String? = null
 )
 
 internal object QualityBadge {
@@ -24,13 +26,14 @@ internal object QualityBadge {
     fun text(state: QualityBadgeState): String? {
         val requested = state.requested ?: return null
         val attempted = state.attempted
-        if (state.comparing && attempted != null && comparable(state)) return "비교 중: AI 끔 (Ultra) · 손을 떼면 " + attempted.label
+        val name = attempted?.let { if (it == QualityMode.AI_MAX && state.modelName != null) it.label + " · " + state.modelName else it.label }
+        if (state.comparing && attempted != null && comparable(state)) return "비교 중: AI 끔 (Ultra) · 손을 떼면 " + name
         if (!requested.neural && state.lastFallbackReason == null) return null
         if (attempted?.neural == true) {
             when (state.shaderStatus) {
-                "loaded_and_rendered" -> return attempted.label + " 작동 중 · " + COMPARE_HINT
-                "model_loading", "awaiting_render_confirmation" -> return attempted.label + " 확인 중…"
-                "bypassed_no_upscale" -> return "Ultra · 확대 불필요 (" + attempted.label + " 대기)"
+                "loaded_and_rendered" -> return name + " 작동 중 · " + COMPARE_HINT
+                "model_loading", "awaiting_render_confirmation" -> return name + " 확인 중…"
+                "bypassed_no_upscale" -> return "Ultra · 확대 불필요 (" + name + " 대기)"
                 "awaiting_output_geometry" -> return "Ultra · 화면 크기 확인 중"
             }
         }
