@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
  * FilePickerActivity used, so the callers' move logic is unchanged.
  */
 class MoveDestinationActivity : AppCompatActivity(R.layout.activity_move_destination) {
-    private val adapter = StorageBrowserAdapter(::onEntry)
+    private val adapter = MoveDestinationAdapter(::onEntry)
     private lateinit var recycler: RecyclerView
     private lateinit var emptyText: TextView
     private lateinit var moveHere: Button
@@ -106,7 +106,7 @@ class MoveDestinationActivity : AppCompatActivity(R.layout.activity_move_destina
         listJob?.cancel()
         root = null
         currentPath = null
-        adapter.submitList(StorageBrowser.rootEntries(roots))
+        adapter.show(StorageBrowser.rootEntries(roots))
         emptyText.visibility = if (roots.isEmpty()) View.VISIBLE else View.GONE
         emptyText.text = "사용할 수 있는 저장소가 없습니다."
         renderCrumbs()
@@ -119,15 +119,16 @@ class MoveDestinationActivity : AppCompatActivity(R.layout.activity_move_destina
         currentPath = path
         renderCrumbs()
         updateMoveButton()
-        adapter.submitList(emptyList())
+        adapter.show(emptyList())
         emptyText.visibility = View.GONE
         listJob = lifecycleScope.launch {
-            val folders = StorageBrowser.listDirectory(storage, path).filter { it.kind == BrowserEntryKind.DIRECTORY }
+            // Folders to enter, plus the videos already here (with thumbnails) for context.
+            val entries = StorageBrowser.listDirectory(storage, path)
             if (currentPath != path) return@launch
-            adapter.submitList(folders)
+            adapter.show(entries)
             recycler.scrollToPosition(0)
-            emptyText.text = "하위 폴더가 없습니다.\n이 폴더로 옮기거나 새 폴더를 만들 수 있습니다."
-            emptyText.visibility = if (folders.isEmpty()) View.VISIBLE else View.GONE
+            emptyText.text = "비어 있는 폴더입니다.\n이 폴더로 옮기거나 새 폴더를 만들 수 있습니다."
+            emptyText.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
         }
     }
 
