@@ -50,6 +50,9 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
     private var selectedStoragePath: String? = null
     private var sortMode = SORT_NAME
     private var pendingMoveFolders: List<MediaFolder> = emptyList()
+    private var treeView = true
+    /** Directories entered in the folder tree, outermost first. Empty = top level. */
+    private val treeStack = ArrayList<String>()
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -81,6 +84,8 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
 
         val prefs = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
         sortMode = prefs.getInt(KEY_SORT, SORT_NAME)
+        treeView = prefs.getBoolean(KEY_TREE_VIEW, true)
+        savedInstanceState?.getStringArrayList(STATE_TREE_STACK)?.let { treeStack.addAll(it) }
         selectedStoragePath = prefs.getString(StorageBrowserActivity.KEY_STORAGE_ROOT, null)
         storageRoots = listOf(StorageRoot("내부 저장소", Environment.getExternalStorageDirectory().absolutePath, true))
 
@@ -102,6 +107,7 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
             startActivity(Intent(this, ApvSettingsActivity::class.java))
         }
         storageButton.setOnClickListener { showStorageMenu() }
+        findViewById<View>(R.id.mainTreeUp).setOnClickListener { leaveTreeLevel() }
         findViewById<Button>(R.id.mainBrowseButton).setOnClickListener { openStorageBrowser() }
         updateStorageButton()
 
@@ -112,7 +118,11 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
         findViewById<View>(R.id.mainRenameSelected).setOnClickListener { renameSelectedFolder() }
 
         onBackPressedDispatcher.addCallback(this) {
-            if (adapter.isSelectionMode()) adapter.clearSelection() else finish()
+            when {
+                adapter.isSelectionMode() -> adapter.clearSelection()
+                treeView && treeStack.isNotEmpty() -> leaveTreeLevel()
+                else -> finish()
+            }
         }
 
         scans = LifecycleScanController(this, lifecycleScope, "main",
@@ -155,6 +165,11 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
         recycler.post { updateGridSpan() }
         if (scans.completed) displayFolders(MediaLibrary.cache)
         else if (currentFolders.isNotEmpty()) applySort()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(STATE_TREE_STACK, ArrayList(treeStack))
     }
 
     override fun onStop() {
@@ -278,17 +293,20 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
 
     private fun applySort() {
         val scoped = scopedFolders()
-        val sorted = when (sortMode) {
-            SORT_COUNT -> scoped.sortedWith(
-                compareByDescending<MediaFolder> { it.videos.size }
-                    .thenBy { it.name.lowercase(Locale.getDefault()) }
-            )
-            SORT_RECENT -> scoped.sortedWith(
-                compareByDescending<MediaFolder> { it.newestModifiedSeconds }
-                    .thenBy { it.name.lowercase(Locale.getDefault()) }
-            )
-            else -> scoped.sortedBy { it.name.lowercase(Locale.getDefault()) }
+        val current = if (treeView) validTreePath(scoped) else null
+        val items = if (treeView) FolderTree.level(scoped, treeRoots(), current) else scoped
+        updateTreeBar(current)
+        val order = when (sortMode) {
+            SORT_COUNT -> compareByDescending<MediaFolder> { it.videos.size }
+                .thenBy { it.name.lowercase(Locale.getDefault()) }
+            SORT_RECENT -> compareByDescending<MediaFolder> { it.newestModifiedSeconds }
+                .thenBy { it.name.lowercase(Locale.getDefault()) }
+            else -> compareBy<MediaFolder> { it.name.lowercase(Locale.getDefault()) }
         }
+        // Inside a tree level the folder's own videos come first, then its subfolders.
+        val sorted = items.sortedWith(compareBy<MediaFolder> {
+            if (current != null && FolderTree.pathOf(it) == current) 0 else 1
+        }.then(order))
         adapter.submit(sorted)
         emptyText.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
         if (sorted.isEmpty()) {
@@ -300,8 +318,40 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
         }
     }
 
+    private fun treeRoots(): List<String> =
+        selectedStoragePath?.let { listOf(it) } ?: storageRoots.map { it.path }
+
+    /** Drops tree levels that no longer lead to videos (deleted, moved, unmounted or out of scope). */
+    private fun validTreePath(scoped: List<MediaFolder>): String? {
+        while (treeStack.isNotEmpty() && !FolderTree.exists(scoped, treeStack.last())) {
+            treeStack.removeAt(treeStack.lastIndex)
+        }
+        return treeStack.lastOrNull()
+    }
+
+    private fun updateTreeBar(current: String?) {
+        findViewById<View>(R.id.mainTreeBar).visibility = if (current == null) View.GONE else View.VISIBLE
+        findViewById<TextView>(R.id.mainTreePath).text = treeStack.joinToString(" › ") { FolderTree.displayName(it) }
+    }
+
+    private fun enterTreeLevel(path: String) {
+        treeStack.add(path)
+        adapter.clearSelection()
+        applySort()
+        recycler.scrollToPosition(0)
+    }
+
+    private fun leaveTreeLevel() {
+        if (treeStack.isEmpty()) return
+        treeStack.removeAt(treeStack.lastIndex)
+        adapter.clearSelection()
+        applySort()
+        recycler.scrollToPosition(0)
+    }
+
     private fun showSortMenu() {
-        val items = arrayOf("이름순", "영상 많은 순", "최근 영상순", "다시 검색")
+        val items = arrayOf("이름순", "영상 많은 순", "최근 영상순", "다시 검색",
+            if (treeView) "모든 폴더 한 번에 보기" else "하위 폴더로 나눠 보기")
         val checked = when (sortMode) {
             SORT_COUNT -> 1
             SORT_RECENT -> 2
@@ -313,6 +363,15 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
                 if (which == 3) {
                     dialog.dismiss()
                     loadFolders(force = true)
+                    return@setSingleChoiceItems
+                }
+                if (which == 4) {
+                    treeView = !treeView
+                    treeStack.clear()
+                    getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit().putBoolean(KEY_TREE_VIEW, treeView).apply()
+                    adapter.clearSelection()
+                    applySort()
+                    dialog.dismiss()
                     return@setSingleChoiceItems
                 }
                 sortMode = when (which) {
@@ -339,6 +398,7 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
                 selectedStoragePath = if (which == 0) null else storageRoots.getOrNull(which - 1)?.path
                 persistStorageSelection()
                 updateStorageButton()
+                treeStack.clear()
                 adapter.clearSelection()
                 applySort()
                 dialog.dismiss()
@@ -354,6 +414,7 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
     }
 
     private fun openFolder(folder: MediaFolder) {
+        folder.branchPath?.let { enterTreeLevel(it); return }
         startActivity(Intent(this, FolderActivity::class.java).apply {
             putExtra(FolderActivity.EXTRA_FOLDER_KEY, folder.key)
             putExtra(FolderActivity.EXTRA_FOLDER_NAME, folder.name)
@@ -466,6 +527,8 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
         private val rootsWorker = ProviderQueryRunner(2, "OwlMainStorageRoots")
         private const val PREFS_UI = "owl_ui"
         private const val KEY_SORT = "folder_sort"
+        private const val KEY_TREE_VIEW = "folder_tree_view"
+        private const val STATE_TREE_STACK = "owl_tree_stack"
         private const val SORT_NAME = 0
         private const val SORT_COUNT = 1
         private const val SORT_RECENT = 2
