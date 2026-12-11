@@ -44,6 +44,8 @@ internal object QualityBadge {
 
     fun reasonLabel(code: String): String = when {
         code == "performance_frame_drops" -> "끊김 감지"
+        code == "gpu_time_budget" -> "GPU 부담"
+        code == "recent_performance_fallback" -> "앞서 끊김 · 앱 재시작 시 다시 시도"
         code == "model_validated_for_sdr_only" -> "HDR 영상"
         code == "source_transfer_unavailable" -> "색 정보 불명"
         code == "source_dimensions_unavailable" -> "해상도 불명"

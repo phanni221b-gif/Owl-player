@@ -47,4 +47,15 @@ class QualityBadgeTest {
         assertEquals("Ultra · AI 대체됨 (끊김 감지)", QualityBadge.text(
             QualityBadgeState(QualityMode.AI_MAX, QualityMode.ULTRA, QualityMode.ULTRA, "not_requested", "performance_frame_drops", false, null)))
     }
+
+    @Test fun strictStutterReasonsAreNamed() {
+        assertEquals("Ultra · AI 대체됨 (GPU 부담)", QualityBadge.text(state(attempted = QualityMode.ULTRA, shader = "not_requested", reason = "gpu_time_budget")))
+        assertEquals("Ultra · AI 대체됨 (앞서 끊김 · 앱 재시작 시 다시 시도)", QualityBadge.text(
+            state(attempted = QualityMode.ULTRA, shader = "not_requested", reason = "recent_performance_fallback")))
+        PerformanceMemory.clear()
+        assertFalse(PerformanceMemory.limited(ResolutionBucket.SD))
+        PerformanceMemory.remember(ResolutionBucket.SD)
+        assertTrue(PerformanceMemory.limited(ResolutionBucket.SD)); assertFalse(PerformanceMemory.limited(ResolutionBucket.HD))
+        PerformanceMemory.clear()
+    }
 }

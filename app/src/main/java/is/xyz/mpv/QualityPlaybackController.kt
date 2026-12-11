@@ -87,6 +87,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
                     val previous = configuration
                     configuration = QualityPreferences.read(app)
                     managedQuality = managedQuality || configuration.needsGpuNext || configuration != previous
+                    if (configuration != previous) PerformanceMemory.clear() // new settings deserve a fresh try
                     effective = configuration.base; shaderStatus = "not_requested"; renderer = null; geometry = "unavailable"
                     comparing = false; activeShaderPath = null; lastFallbackCode = null
                     if (managedQuality) MPVLib.setOptionString("glsl-shaders", "")
@@ -149,6 +150,9 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             val mode = chain.current ?: run { shaderStatus = "quality_options_failed_playback_retained"; report(); return }
             val rejected = QualityPolicy().rejection(mode, source!!, MPVLib.getPropertyString("current-vo") == "gpu-next")
             if (rejected != null) { chain.fail(rejected); lastFallbackCode = rejected; continue }
+            if (mode.neural && source?.bucket?.let(PerformanceMemory::limited) == true) {
+                chain.fail("recent_performance_fallback"); lastFallbackCode = "recent_performance_fallback"; continue
+            }
             attempted = mode; attemptNumber++; RendererInspection.reset(); comparing = false; activeShaderPath = null
             val attempt = attemptNumber
             pendingFailure = null; handler.removeCallbacks(failureFlush); phase(RendererAttemptPhase.OPTIONS)
@@ -253,10 +257,17 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             val lost = listOf("frame-drop-count", "vo-delayed-frame-count")
                 .map { MPVLib.getPropertyDouble(it)?.takeIf(Double::isFinite)?.toLong() }
             val total = if (lost.any { it == null }) null else lost.sumOf { it!! }
-            if (performanceGuard.sample(total, MPVLib.getPropertyBoolean("pause") == true)) {
-                recordSource(logContext, "performance_fallback mode=" + mode.name + ", lost_frames_5s=" +
-                    performanceGuard.lostInWindow + ", fps=" + (source?.fps ?: "n/a") + ", geometry=" + geometry)
-                downgrade(token, attempt, "performance_frame_drops")
+            // GPU time of one frame from the last async render-pass summary (0/absent without timer queries).
+            RendererInspection.request()
+            RendererInspection.latest()?.let { RenderPassSummary.parse(it) }?.let { renderer = it }
+            val gpuNs = renderer?.averageNs?.takeIf { comparing.not() }
+            if (performanceGuard.sample(total, MPVLib.getPropertyBoolean("pause") == true, gpuNs, source?.fps)) {
+                val reason = performanceGuard.reason
+                recordSource(logContext, "performance_fallback mode=" + mode.name + ", reason=" + reason +
+                    ", lost_frames_10s=" + performanceGuard.lostInWindow + ", gpu_ns=" + (gpuNs ?: "n/a") +
+                    ", fps=" + (source?.fps ?: "n/a") + ", geometry=" + geometry)
+                source?.bucket?.let { PerformanceMemory.remember(it) }
+                downgrade(token, attempt, reason)
                 return
             }
         }
@@ -274,6 +285,8 @@ internal class QualityPlaybackController(context: Context, private val selectRen
         attemptNumber++
         confirmation?.cancel(); confirmation = null
         fallback?.fail(reason)
+        // A stutter means every CNN is too heavy here: go straight to Ultra instead of trying the next model.
+        if (reason in PerformanceMemory.reasons) while (fallback?.current?.neural == true) fallback?.fail("skipped_after_" + reason)
         lastFallbackCode = reason; comparing = false; activeShaderPath = null
         shaderStatus = "load_failed"; report()
         scope.launch { applyCandidate(token) }
