@@ -9,6 +9,7 @@ internal object QualityPreferences {
     const val AI_ENABLED = "owl_ai_max_enabled"
     const val NEURAL_BUCKETS = "owl_neural_buckets"
     const val AI_BUCKETS = "owl_ai_max_buckets"
+    const val AI_MODEL = "owl_ai_max_model"
     fun buckets(prefs: SharedPreferences, ai: Boolean): Set<ResolutionBucket> {
         val defaults = if (ai) setOf("SD") else setOf("SD", "HD")
         return prefs.getStringSet(if (ai) AI_BUCKETS else NEURAL_BUCKETS, defaults).orEmpty()
@@ -21,6 +22,7 @@ internal object QualityPreferences {
         }
         return QualityConfiguration(base,
             if (prefs.getBoolean(NEURAL_ENABLED, false)) buckets(prefs, false) else emptySet(),
-            if (prefs.getBoolean(AI_ENABLED, false)) buckets(prefs, true) else emptySet())
+            if (prefs.getBoolean(AI_ENABLED, false)) buckets(prefs, true) else emptySet(),
+            NeuralModel.aiMaxModel(prefs.getString(AI_MODEL, null)).key)
     }
 }

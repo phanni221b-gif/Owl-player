@@ -190,6 +190,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var screenMode = SCREEN_MODE_FIT
     private var playerInitialized = false
     private var qualityController: QualityPlaybackController? = null
+    private var qualityComparing = false
     private var taskExitRequested = false
     /* * */
 
@@ -214,6 +215,24 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 updatePlaybackDuration(psc.durationSec)
             }
 
+            // Hold the badge to see the same frame without the CNN (plain Ultra); release to restore it.
+            qualityBadge.setOnLongClickListener {
+                qualityComparing = qualityController?.setComparing(true) == true
+                if (qualityComparing) {
+                    qualityBadge.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    showControls()
+                }
+                true
+            }
+            qualityBadge.setOnTouchListener { _, e ->
+                if (qualityComparing && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL)) {
+                    endQualityCompare()
+                }
+                false
+            }
+            qualityBadge.setOnClickListener {
+                if (!qualityComparing) showToast(qualityBadge.text.toString())
+            }
             cycleAudioBtn.setOnLongClickListener { pickAudio(); true }
             cycleSpeedBtn.setOnLongClickListener { pickSpeed(); true }
             cycleSubsBtn.setOnLongClickListener { pickSub(); true }
@@ -363,7 +382,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         MPVLib.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         playerInitialized = true
         OwlSession.playerReady = true
-        qualityController = QualityPlaybackController(applicationContext) { vo -> player.setVo(vo) }
+        qualityController = QualityPlaybackController(applicationContext) { vo -> player.setVo(vo) }.also {
+            it.onBadge = { text -> updateQualityBadge(text) }
+        }
         OwlDiagnostics.attach(this, this, playbackReady = { playerInitialized })
         applyScreenMode(screenMode, notify = false)
         player.playFile(filepath)
@@ -513,6 +534,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun onPause() {
+        if (qualityComparing) endQualityCompare() // never leave the model switched off behind the user's back
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             if (isInMultiWindowMode || isInPictureInPictureMode) {
                 Log.v(TAG, "Going into multi-window mode")
@@ -802,7 +824,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun controlsShouldBeVisible(): Boolean {
         if (lockedUI)
             return false
-        return useAudioUI || btnSelected != -1 || userIsOperatingSeekbar
+        return useAudioUI || btnSelected != -1 || userIsOperatingSeekbar || qualityComparing
     }
 
     /** Make controls visible, also controls the timeout until they fade. */
@@ -1140,6 +1162,18 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private fun playlistPrev() { markUserSourceChange(); MPVLib.command(arrayOf("playlist-prev")) }
     private fun playlistNext() { markUserSourceChange(); MPVLib.command(arrayOf("playlist-next")) }
+
+    private fun updateQualityBadge(text: String?) {
+        if (text == null && qualityComparing) qualityComparing = false
+        binding.qualityBadge.text = text.orEmpty()
+        binding.qualityBadge.visibility = if (text == null) View.GONE else View.VISIBLE
+    }
+
+    private fun endQualityCompare() {
+        qualityComparing = false
+        qualityController?.setComparing(false)
+        showControls()
+    }
 
     private fun showToast(msg: String, cancel: Boolean = false) {
         if (cancel)

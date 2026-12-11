@@ -77,8 +77,8 @@ static void sendRendererSummaryToJava(JNIEnv *env, const mpv_event *event) {
     char buffer[192];
     if (event->error >= 0 && property && property->format == MPV_FORMAT_NODE && property->data) {
         const auto stats = owl_render_pass_stats(*static_cast<const mpv_node *>(property->data));
-        snprintf(buffer, sizeof(buffer), "id=%llu,n8=%d,n16=%d,passes=%d,avg_ns=%lld", id,
-            stats.neural8 ? 1 : 0, stats.neural16 ? 1 : 0, stats.passes, (long long)stats.average_ns);
+        snprintf(buffer, sizeof(buffer), "id=%llu,n8=%d,n16=%d,art=%d,passes=%d,avg_ns=%lld", id,
+            stats.neural8 ? 1 : 0, stats.neural16 ? 1 : 0, stats.art ? 1 : 0, stats.passes, (long long)stats.average_ns);
     } else {
         snprintf(buffer, sizeof(buffer), "id=%llu,available=0", id);
     }

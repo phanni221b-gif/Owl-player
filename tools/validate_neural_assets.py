@@ -35,4 +35,16 @@ assert sizes[1] > sizes[0]
 assert (ASSETS / 'COPYING.LESSER').stat().st_size > 7000
 assert (ASSETS / 'COPYING').stat().st_size > 30000
 assert 'GPU, not NPU' in (ASSETS / 'ATTRIBUTION.txt').read_text()
+art = json.loads((ASSETS / 'artcnn.json').read_text())
+for model in art['models']:
+    assert hashlib.sha256((ASSETS / model['upstreamFile']).read_bytes()).hexdigest() == model['upstreamSha256']
+    assert hashlib.sha256((ASSETS / model['file']).read_bytes()).hexdigest() == model['sha256']
+    new = (ASSETS / model['file']).read_text()
+    assert 'MIT License' in new and '//!COMPUTE' not in new and '//!HOOK LUMA' not in new
+    assert 'Owl ArtCNN RGB reconstruction' in new
+    code = '\n'.join(line for line in new.splitlines() if not line.lstrip().startswith('//'))
+    assert 'HOOKED_tex' not in code and code.count('texture(HOOKED_raw, HOOKED_pos)') == 2
+assert 'Permission is hereby granted' in (ASSETS / 'ArtCNN-LICENSE.txt').read_text()
+import subprocess, sys
+subprocess.run([sys.executable, str(ROOT / 'tools/make_owl_artcnn.py'), '--check'], check=True)
 print('Pinned FSRCNNX 8/16 models, unchanged CNN functions, RGB hooks and licenses: PASS')

@@ -1,0 +1,21 @@
+{
+  "upstream": "https://github.com/Artoriuz/ArtCNN/tree/0837e5326e710f49e2ab0a8d995da0708047442e/GLSL",
+  "license": "MIT (ArtCNN-LICENSE.txt and shader headers)",
+  "generator": "tools/make_owl_artcnn.py",
+  "models": [
+    {
+      "key": "artcnn_dn",
+      "upstreamFile": "ArtCNN_C4F16_DN.glsl",
+      "upstreamSha256": "047f33cd43ca3751b00c7c81206e076ac921c1fbc06d49f23010a0b428271acf",
+      "file": "Owl-ArtCNN-C4F16-DN.glsl",
+      "sha256": "4cc13b2920617912c8712c8d21eb32f1ba3ce80742cc19af6001d92fb634afa7"
+    },
+    {
+      "key": "artcnn_ds",
+      "upstreamFile": "ArtCNN_C4F16_DS.glsl",
+      "upstreamSha256": "57df650fddec3969e17799f5522c9b03dd2d33b1aeace237fef216bf3858125a",
+      "file": "Owl-ArtCNN-C4F16-DS.glsl",
+      "sha256": "ba2efd12b0098605e92c202a5123f97e97751454d6444743b99bde34d5641d26"
+    }
+  ]
+}

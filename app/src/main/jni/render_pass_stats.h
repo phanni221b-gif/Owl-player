@@ -11,6 +11,7 @@ constexpr uint64_t OWL_RENDER_QUERY_MASK = 0xFFFFFFFFULL;
 struct OwlRenderPassStats {
     bool neural8 = false;
     bool neural16 = false;
+    bool art = false;
     int passes = 0;
     int64_t average_ns = 0;
 };
@@ -37,6 +38,7 @@ inline OwlRenderPassStats owl_render_pass_stats(const mpv_node &root) {
                 // Fresh/redraw are separate histories, not simultaneously stacked shaders.
                 result.neural8 |= std::strstr(desc->u.string, "Owl FSRCNNX 8 RGB reconstruction") != nullptr;
                 result.neural16 |= std::strstr(desc->u.string, "Owl FSRCNNX 16 RGB reconstruction") != nullptr;
+                result.art |= std::strstr(desc->u.string, "Owl ArtCNN RGB reconstruction") != nullptr;
             }
             const auto *avg = owl_map_value(pass, "avg");
             if (avg && avg->format == MPV_FORMAT_INT64 && avg->u.int64 >= 0 &&

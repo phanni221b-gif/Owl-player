@@ -13,3 +13,11 @@ The shaders run only when BOTH output axes exceed input by 1.3x. They are not us
 No Qualcomm/QNN/NPU runtime is bundled or claimed.
 
 Corresponding original/modified shader source: https://github.com/phanni221b-gif/Owl-player/tree/v0.6.0/app/src/main/assets/neural
+
+ArtCNN shaders — Copyright (c) 2024 Joao Chrisostomo, Kacper Michajłow. MIT License (ArtCNN-LICENSE.txt).
+Upstream: https://github.com/Artoriuz/ArtCNN (commit 0837e5326e710f49e2ab0a8d995da0708047442e, GLSL/ArtCNN_C4F16_DN.glsl and _DS.glsl).
+AI Max can optionally use ArtCNN C4F16 DN (denoise and soften) or DS (denoise and sharpen). Both run on GPU, not NPU.
+Modified by Owl Player contributors, 2026-12-11 (tools/make_owl_artcnn.py): the upstream compute passes are re-emitted as
+fragment passes because libplacebo offers no compute shaders on OpenGL ES, and the same MAIN RGB input/reconstruction
+glue as FSRCNNX is added. Weights, biases, topology, zero padding and activations are unchanged.
+ArtCNN was trained mainly on anime content; its effect on live-action video needs device comparison.

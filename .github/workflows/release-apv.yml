@@ -60,7 +60,7 @@ jobs:
           97346f93971d56b4efe3ca8ec5f67c5fcb89718cbb3d9e0a9454210c9763d35c  app/src/main/java/is/xyz/mpv/MPVView.kt
           6baf03bfa52ee9ed4542a74f7e51a526009565a220cc767bb03533bc2c473c98  app/src/main/jni/Android.mk
           32f7151a08f806dcf9ef96497ddec824105cd1baa7ef068e9a2899fae8d683de  app/src/main/jni/Application.mk
-          ff9414a6d5669ea0477c06095354784fe0fc53dbaa58558de6c6912979954614  app/src/main/jni/event.cpp
+          9e0eb81cf66925754ab00d6cbee73704c43f5b04a50d884722852becf9f86ac9  app/src/main/jni/event.cpp
           906952620c7093a37136e3f3ccb06b9eb7f2e49f435bba76e8da8c038cc521f8  app/src/main/jni/event.h
           feb2005a32a303d41a2fa4ac551a21ef9f2218d59d6d96fc78dbaecab5a87695  app/src/main/jni/globals.h
           99dced62480bd0b47d4431bfcb135a0e4346081c9619f771d0f55fe2d5684349  app/src/main/jni/jni_utils.cpp
@@ -76,7 +76,7 @@ jobs:
           7cd7f3a6c9f7da6176be5bfc0c6d3c0be39ea5582919f3b6dd2ddb82a6342953  buildscripts/scripts/libplacebo.sh
           043338c15fbbd79e505a7f96c3436fc6ba16f81e4cbd41351742e2d65f632853  buildscripts/scripts/mpv.sh
           33fd2e40e11c45dc3ebd92f6b1bca51aba79339e31abdfc4545cab280fd5e95c  buildscripts/scripts/mpv-android.sh
-          ad7b8643fdb7fe403a70ee682ab4a55dc11db9d7d3ecefd0d948a6030234e2d2  app/src/main/jni/render_pass_stats.h
+          d0bb6750ac0b46ae0a3e63a23f671442e45c9dae37a5f794235debd2fd6aa378  app/src/main/jni/render_pass_stats.h
           cbb8994eeb6a0292c3a7dbe0b0dc2d9db7dcab8e8e373128d534dfe8b155927f  app/src/main/java/is/xyz/mpv/TouchGestures.kt
           EOF
           sha256sum -c /tmp/owl-protected-core.sha256

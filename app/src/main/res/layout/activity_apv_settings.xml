@@ -140,12 +140,25 @@
                 android:src="@drawable/ic_settings_black_24dp" app:tint="?android:attr/textColorPrimary" android:contentDescription="AI Max 적용 해상도 설정"
                 android:background="?attr/selectableItemBackgroundBorderless" />
         </LinearLayout>
+        <LinearLayout android:id="@+id/aiMaxModelRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="64dp" android:gravity="center_vertical" android:orientation="horizontal"
+            android:paddingStart="20dp" android:paddingEnd="20dp"
+            android:clickable="true" android:focusable="true" android:background="?attr/selectableItemBackground">
+            <TextView android:id="@+id/aiMaxModel" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:paddingStart="44dp"
+                android:text="AI Max 모델\nFSRCNNX 16 (기존)"
+                android:textColor="?android:attr/textColorPrimary" android:textSize="16sp" />
+            <ImageView android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
+                android:src="@drawable/ic_settings_black_24dp" app:tint="?android:attr/textColorPrimary"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:paddingStart="24dp" android:paddingEnd="24dp" android:paddingBottom="8dp"
             android:text="겹치는 해상도에서는 AI Max가 우선합니다. HDR 또는 실제 확대가 없는 영상은 Ultra로 전환합니다. 설정은 다음 영상부터 적용됩니다."
             android:textSize="13sp" android:textColor="?android:attr/textColorSecondary" />
         <Button android:id="@+id/neuralAttribution" style="?android:attr/borderlessButtonStyle"
-            android:layout_width="match_parent" android:layout_height="48dp" android:text="Neural 모델 · 라이선스" />
+            android:layout_width="match_parent" android:layout_height="48dp" android:text="Neural 모델 · 라이선스"
+            android:textColor="?android:attr/textColorPrimary" android:textAllCaps="false" />
 
         <TextView
             android:layout_width="match_parent"
