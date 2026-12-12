@@ -51,13 +51,14 @@ import androidx.media.AudioAttributesCompat
 import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
 import java.io.File
+import java.lang.ref.WeakReference
 import java.lang.IllegalArgumentException
 import kotlin.math.roundToInt
 
 typealias ActivityResultCallback = (Int, Intent?) -> Unit
 typealias StateRestoreCallback = () -> Unit
 
-class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObserver {
+open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObserver {
     // for calls to eventUi() and eventPropertyUi()
     private val eventUiHandler = Handler(Looper.getMainLooper())
     // for use with fadeRunnable1..3
@@ -192,6 +193,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var qualityController: QualityPlaybackController? = null
     private var qualityComparing = false
     private var taskExitRequested = false
+    // Set when a newer player instance took over the single native mpv instance.
+    private var handedOff = false
     /* * */
 
     @SuppressLint("ClickableViewAccessibility")
@@ -372,6 +375,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             return
         }
 
+        // mpv is a single native instance. An external open (ExternalPlayerActivity, in the caller's
+        // task) and the in-app player (MPVActivity, in Owl's task) can both exist, so the older one
+        // releases mpv synchronously and closes before this one initializes it.
+        livePlayer?.get()?.takeIf { it !== this }?.releaseForHandoff()
+        livePlayer = WeakReference(this)
+
         player.addObserver(this)
         player.initialize(filesDir.path, cacheDir.path)
         applySavedSubtitleStyle()
@@ -439,11 +448,41 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         mediaSession = null
     }
 
+    /** Releases mpv right away for a newer player instance, then closes this screen. */
+    private fun releaseForHandoff() {
+        if (handedOff) return
+        handedOff = true
+        stopForTaskExit()
+        if (playerInitialized) {
+            qualityController?.close(); qualityController = null
+            player.removeObserver(this)
+            eventUiHandler.removeCallbacksAndMessages(null)
+            playerInitialized = false
+            player.destroy()
+        }
+        if (!isFinishing) finish()
+    }
+
     override fun onDestroy() {
         Log.v(TAG, "Exiting.")
 
         // Suppress any further callbacks
         activityIsForeground = false
+        if (livePlayer?.get() === this) livePlayer = null
+
+        if (handedOff) {
+            // mpv, the media session and the service already belong to the newer player.
+            if (becomingNoisyReceiverRegistered) {
+                unregisterReceiver(becomingNoisyReceiver)
+                becomingNoisyReceiverRegistered = false
+            }
+            audioFocusRequest?.let { AudioManagerCompat.abandonAudioFocusRequest(audioManager!!, it) }
+            audioFocusRequest = null
+            stopServiceHandler.removeCallbacksAndMessages(null)
+            fadeHandler.removeCallbacksAndMessages(null)
+            super.onDestroy()
+            return
+        }
 
         if (becomingNoisyReceiverRegistered) {
             unregisterReceiver(becomingNoisyReceiver)
@@ -2446,6 +2485,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     companion object {
         private const val TAG = "mpv"
+        // The player instance that currently owns the native mpv instance (main thread only).
+        private var livePlayer: WeakReference<MPVActivity>? = null
+
+        /** The live player when it was opened by another app and lives in that app's task. */
+        fun liveExternalPlayer(): MPVActivity? =
+            livePlayer?.get()?.takeIf { it is ExternalPlayerActivity && !it.isFinishing }
         // how long should controls be displayed on screen (ms)
         private const val CONTROLS_DISPLAY_TIMEOUT = 1500L
         // how long controls fade to disappear (ms)
