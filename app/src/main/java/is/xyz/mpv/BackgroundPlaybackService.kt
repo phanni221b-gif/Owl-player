@@ -66,7 +66,12 @@ class BackgroundPlaybackService : Service(), MPVLib.EventObserver {
     }
 
     private fun buildNotification(): Notification {
-        val notificationIntent = Intent(this, MPVActivity::class.java)
+        // An externally opened player sits in the calling app's task; PlayerReturnActivity
+        // brings that task back. The in-app player keeps the original intent.
+        val notificationIntent = if (MPVActivity.liveExternalPlayer() != null)
+            Intent(this, PlayerReturnActivity::class.java)
+        else
+            Intent(this, MPVActivity::class.java)
         notificationIntent.setFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         val pendingIntent = PendingIntentCompat.getActivity(this, 0,
             notificationIntent, PendingIntent.FLAG_UPDATE_CURRENT, false)

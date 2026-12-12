@@ -10,6 +10,7 @@
         android:required="false" />
     <uses-feature android:glEsVersion="0x00020000" />
 
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -40,6 +41,16 @@
             android:launchMode="singleTask"
             android:alwaysRetainTaskState="true"
             android:autoRemoveFromRecents="true"
+            android:theme="@style/AppTheme"
+            android:exported="true" />
+
+        <!-- Videos opened by other apps: standard launch mode, so the player opens inside the
+             calling app's task (no folder list under it) and Back returns to that app. -->
+        <activity
+            android:name=".ExternalPlayerActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:supportsPictureInPicture="true"
+            android:launchMode="standard"
             android:theme="@style/AppTheme"
             android:exported="true">
             <intent-filter>
@@ -183,6 +194,13 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".PlayerReturnActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="false" />
 
         <activity
             android:name=".MainActivity"
