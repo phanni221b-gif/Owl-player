@@ -128,7 +128,7 @@ class OwlFileOperationsTest {
         val renamed = OwlFileOperations.renameVideo(index, video(clip), "new name").getOrThrow()
         assertEquals("new name.mp4", renamed.name)
         assertTrue(renamed.exists()); assertFalse(clip.exists())
-        assertEquals(listOf(renamed), index.scanned)
+        assertEquals(listOf(clip, renamed), index.scanned)
         for (bad in listOf("", "  ", "..", "a/b", "x\u0000y"))
             assertTrue(bad, OwlFileOperations.renameVideo(index, video(renamed), bad).isFailure)
         file(dir, "taken.mp4")
@@ -152,6 +152,70 @@ class OwlFileOperationsTest {
         val trip = File(root, "Trip"); val t = file(trip, "t.mp4")
         val renamed = OwlFileOperations.renameFolder(FakeIndex(), listOf(root), folderOf(trip, t), "Holiday").getOrThrow()
         assertTrue(File(renamed, "t.mp4").exists())
+    }
+
+    /**
+     * Android 11+ MediaProvider keeps the same row across a path rename, so deleting the old
+     * content:// URI afterwards deletes the renamed file. This fake behaves like that: deleting a
+     * row removes whatever file the row now points at.
+     */
+    private class RowFollowingIndex(private val rows: MutableMap<String, File>) : OwlMediaIndex {
+        val deletedRows = mutableListOf<String>()
+        fun follow(uri: String, now: File) { rows[uri] = now }
+        override fun deleteRow(uri: String): Boolean {
+            deletedRows += uri
+            return rows.remove(uri)?.delete() ?: false
+        }
+        override fun scan(files: List<File>) {}
+    }
+
+    @Test fun renamedVideoSurvivesAndItsRowIsNeverDeleted() {
+        val dir = temp.newFolder("keep")
+        val clip = file(dir, "episode.mkv")
+        val v = video(clip)
+        val index = RowFollowingIndex(mutableMapOf(v.uri to clip))
+        index.follow(v.uri, File(dir, "renamed.mkv"))
+        val renamed = OwlFileOperations.renameVideo(index, v, "renamed").getOrThrow()
+        assertTrue("rename must never delete the file", renamed.exists())
+        assertTrue(index.deletedRows.isEmpty())
+    }
+
+    @Test fun caseOnlyRenameKeepsFile() {
+        val dir = temp.newFolder("keepcase")
+        val clip = file(dir, "show.mp4")
+        val v = video(clip)
+        val index = RowFollowingIndex(mutableMapOf(v.uri to File(dir, "Show.mp4")))
+        val renamed = OwlFileOperations.renameVideo(index, v, "Show.mp4").getOrThrow()
+        assertTrue(renamed.exists())
+        assertTrue(index.deletedRows.isEmpty())
+    }
+
+    @Test fun renamedAndMovedFoldersKeepAllVideos() {
+        val root = temp.newFolder("keepf")
+        val trip = File(root, "Trip"); val a = file(trip, "a.mp4"); val b = file(trip, "b.mkv")
+        val folder = folderOf(trip, a, b)
+        val index = RowFollowingIndex(folder.videos.associate { it.uri to File(root, "Holiday/" + File(it.path!!).name) }.toMutableMap())
+        val renamed = OwlFileOperations.renameFolder(index, listOf(root), folder, "Holiday").getOrThrow()
+        assertTrue(File(renamed, "a.mp4").exists()); assertTrue(File(renamed, "b.mkv").exists())
+        assertTrue(index.deletedRows.isEmpty())
+
+        val moved = folderOf(renamed, File(renamed, "a.mp4"), File(renamed, "b.mkv"))
+        val destination = temp.newFolder("keepdest")
+        val moveIndex = RowFollowingIndex(moved.videos.associate { it.uri to File(destination, "Holiday/" + File(it.path!!).name) }.toMutableMap())
+        assertEquals(1, OwlFileOperations.moveFolders(moveIndex, listOf(root), listOf(moved), destination, {}).successCount)
+        assertTrue(File(destination, "Holiday/a.mp4").exists()); assertTrue(File(destination, "Holiday/b.mkv").exists())
+        assertTrue(moveIndex.deletedRows.isEmpty())
+    }
+
+    @Test fun movedVideoSurvivesAndItsRowIsNeverDeleted() {
+        val dir = temp.newFolder("keepm")
+        val clip = file(dir, "m.mp4")
+        val destination = temp.newFolder("keepmdest")
+        val v = video(clip)
+        val index = RowFollowingIndex(mutableMapOf(v.uri to File(destination, "m.mp4")))
+        assertEquals(1, OwlFileOperations.moveVideos(index, listOf(v), destination, {}).successCount)
+        assertTrue(File(destination, "m.mp4").exists())
+        assertTrue(index.deletedRows.isEmpty())
     }
 
     @Test fun resultMessageIsSpecific() {
