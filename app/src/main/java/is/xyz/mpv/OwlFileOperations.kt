@@ -133,8 +133,8 @@ object OwlFileOperations {
             }
             val target = uniqueTarget(destinationDir, source)
             if (CancellableFileWork.move(source, target, checkActive)) {
-                index.deleteRow(video.uri)
-                index.scan(listOf(target))
+                // Never delete the MediaStore row here: see [refreshAfterRelocation].
+                refreshAfterRelocation(index, listOf(source), listOf(target))
                 success++
             } else {
                 failed++
@@ -166,8 +166,7 @@ object OwlFileOperations {
             }
             val target = uniqueTarget(destinationDir, source)
             if (CancellableFileWork.move(source, target, checkActive)) {
-                folder.videos.forEach { checkActive(); index.deleteRow(it.uri) }
-                index.scan(mediaUnder(target, checkActive))
+                refreshAfterRelocation(index, oldPaths(folder), mediaUnder(target, checkActive))
                 success++
             } else {
                 failed++
@@ -192,8 +191,7 @@ object OwlFileOperations {
             source.renameTo(temporary) && (temporary.renameTo(target) || run { temporary.renameTo(source); false })
         } else source.renameTo(target)
         if (!renamed) return Result.failure(IllegalStateException("이름을 바꾸지 못했습니다. 권한을 확인해주세요."))
-        index.deleteRow(video.uri)
-        index.scan(listOf(target))
+        refreshAfterRelocation(index, listOf(source), listOf(target))
         return Result.success(target)
     }
 
@@ -208,10 +206,25 @@ object OwlFileOperations {
         if (target.name == source.name) return Result.success(source)
         if (target.exists()) return Result.failure(IllegalStateException("같은 이름의 폴더가 이미 있습니다."))
         if (!source.renameTo(target)) return Result.failure(IllegalStateException("이름을 바꾸지 못했습니다. 권한을 확인해주세요."))
-        folder.videos.forEach { index.deleteRow(it.uri) }
-        index.scan(mediaUnder(target) {})
+        refreshAfterRelocation(index, oldPaths(folder), mediaUnder(target) {})
         return Result.success(target)
     }
+
+    /**
+     * Updates the media index after a file or folder was renamed/moved on disk.
+     *
+     * On Android 11+ a rename through the file path goes through MediaProvider, which keeps the same
+     * MediaStore row and points it at the new path. Deleting the old content:// URI afterwards
+     * therefore deletes the renamed file itself (this was the "rename deletes the file" bug).
+     * Instead, scan both paths: the scanner drops rows whose file is gone and adds/updates the new ones,
+     * and it never deletes a file.
+     */
+    private fun refreshAfterRelocation(index: OwlMediaIndex, oldFiles: List<File>, newFiles: List<File>) {
+        index.scan(oldFiles.filter { !it.exists() } + newFiles)
+    }
+
+    private fun oldPaths(folder: MediaFolder): List<File> =
+        folder.videos.mapNotNull { video -> video.path?.takeIf { it.isNotBlank() }?.let(::File) }
 
     internal fun folderDirectory(folder: MediaFolder): File? {
         val fromVideo = folder.videos.firstOrNull()?.path
