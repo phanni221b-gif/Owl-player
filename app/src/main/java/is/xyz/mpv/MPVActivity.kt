@@ -90,20 +90,34 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
     // convenience alias
     private val player get() = binding.player
 
+    private val scrub = SeekPreview()
+    private val swipe = SeekPreview()
+    private var comparison: PlaybackComparison? = null
+    private var liveStats = false
+
+    private fun preview(target: Double, session: SeekPreview) {
+        if (session.move(target, SystemClock.elapsedRealtime()))
+            MPVLib.command(arrayOf("seek", target.toString(), "absolute+keyframes"))
+    }
+
     private val seekBarChangeListener = object : SeekBar.OnSeekBarChangeListener {
         override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
             if (!fromUser)
                 return
-            player.timePos = progress.toDouble() / SEEK_BAR_PRECISION
-            // Note: don't call updatePlaybackPos() here either
+            val seconds = progress.toDouble() / SEEK_BAR_PRECISION
+            if (!userIsOperatingSeekbar) { player.timePos = seconds; return }
+            binding.playbackPositionTxt.text = Utils.prettyTime(seconds.toInt())
+            preview(seconds, scrub)
         }
 
         override fun onStartTrackingTouch(seekBar: SeekBar) {
+            scrub.clear()
             userIsOperatingSeekbar = true
         }
 
         override fun onStopTrackingTouch(seekBar: SeekBar) {
             userIsOperatingSeekbar = false
+            scrub.finish()?.let { player.timePos = it }
             showControls() // re-trigger display timeout
         }
     }
@@ -205,7 +219,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
             cycleAudioBtn.setOnClickListener { cycleAudio() }
             cycleSubsBtn.setOnClickListener { toggleSubtitles() }
             playBtn.setOnClickListener { player.cyclePause() }
-            cycleDecoderBtn.setOnClickListener { player.cycleHwdec() }
+            cycleDecoderBtn.setOnClickListener { qualityController?.manualDecoder = true; player.cycleHwdec() }
             cycleSpeedBtn.setOnClickListener { cycleSpeed() }
             screenModeBtn.setOnClickListener { cycleScreenMode() }
             topLockBtn.setOnClickListener { lockUI() }
@@ -234,7 +248,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
                 false
             }
             qualityBadge.setOnClickListener {
-                if (!qualityComparing) showToast(qualityBadge.text.toString())
+                if (!qualityComparing) showPlaybackOptions(pauseForDialog())
             }
             cycleAudioBtn.setOnLongClickListener { pickAudio(); true }
             cycleSpeedBtn.setOnLongClickListener { pickSpeed(); true }
@@ -391,10 +405,17 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
         MPVLib.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         playerInitialized = true
         OwlSession.playerReady = true
-        qualityController = QualityPlaybackController(applicationContext) { vo -> player.setVo(vo) }.also {
+        val hints = if (this is ExternalPlayerActivity) emptyList() else OwlLaunchState.consumeSizes()
+        qualityController = QualityPlaybackController(applicationContext, FramePacing(player), hints) { vo -> player.setVo(vo) }.also {
             it.onBadge = { text -> updateQualityBadge(text) }
+            it.monitor.onInfo = { line -> if (liveStats) showLiveStats(line) }
+            it.onSourceChanged = {
+                scrub.clear(); swipe.clear(); userIsOperatingSeekbar = false
+                pausedForSeek = 0
+                comparison?.cancel(changedSource = true)
+            }
         }
-        OwlDiagnostics.attach(this, this, playbackReady = { playerInitialized })
+        OwlDiagnostics.attach(this, this)
         applyScreenMode(screenMode, notify = false)
         player.playFile(filepath)
 
@@ -437,6 +458,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
 
     private fun stopForTaskExit() {
         if (taskExitRequested) return
+        comparison?.cancel(changedSource = true)
         taskExitRequested = true
         eventUiHandler.removeCallbacksAndMessages(null)
         fadeHandler.removeCallbacksAndMessages(null)
@@ -454,6 +476,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
         handedOff = true
         stopForTaskExit()
         if (playerInitialized) {
+            comparison?.cancel(changedSource = true)
             qualityController?.close(); qualityController = null
             player.removeObserver(this)
             eventUiHandler.removeCallbacksAndMessages(null)
@@ -508,6 +531,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
         stopServiceHandler.removeCallbacksAndMessages(null)
         fadeHandler.removeCallbacksAndMessages(null)
         BackgroundPlaybackService.stopAndClear(this, true)
+        comparison?.cancel(changedSource = true)
         qualityController?.close(); qualityController = null
         OwlSession.playerReady = false
         if (playerInitialized) {
@@ -530,6 +554,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
             return
         }
 
+        comparison?.cancel()
         markUserSourceChange()
         if (!activityIsForeground && didResumeBackgroundPlayback) {
             if (this.newIntentReplace) {
@@ -573,6 +598,8 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
     }
 
     override fun onPause() {
+        // Restore any temporary comparison *before* the ordinary background pause.
+        comparison?.cancel()
         if (qualityComparing) endQualityCompare() // never leave the model switched off behind the user's back
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             if (isInMultiWindowMode || isInPictureInPictureMode) {
@@ -649,7 +676,9 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
         gestures.syncSettings(prefs, resources)
 
         val statsMode = prefs.getString("stats_mode", "") ?: ""
-        this.statsFPS = statsMode == "native_fps"
+        liveStats = prefs.getBoolean(PlaybackPolicy.STATS, false)
+        this.statsFPS = statsMode == "native_fps" && !liveStats
+        if (!liveStats && !statsFPS) binding.statsTextView.isVisible = false
         this.statsLuaMode = if (statsMode.startsWith("lua"))
             statsMode.removePrefix("lua").toInt()
         else
@@ -690,11 +719,14 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
     override fun onStart() {
         super.onStart()
         activityIsStopped = false
+        qualityController?.start()
     }
 
     override fun onStop() {
         super.onStop()
         activityIsStopped = true
+        comparison?.cancel()
+        qualityController?.stop()
     }
 
     override fun onResume() {
@@ -908,7 +940,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
         // see http://stackoverflow.com/a/12655713/2606891
         binding.controls.visibility = View.GONE
         binding.topControls.visibility = View.GONE
-        binding.statsTextView.visibility = View.GONE
+        if (!liveStats) binding.statsTextView.visibility = View.GONE
 
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.hide(WindowInsetsCompat.Type.systemBars())
@@ -1145,6 +1177,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        qualityController?.pacing?.update()
         val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1179,6 +1212,8 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
     }
 
     private fun onPiPModeChangedImpl(state: Boolean) {
+        qualityController?.pacing?.pip(state)
+        if (liveStats) binding.statsTextView.isVisible = !state && binding.statsTextView.text.isNotBlank()
         Log.v(TAG, "onPiPModeChanged($state)")
         if (state) {
             lockedUI = true
@@ -1529,6 +1564,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
         val selectedIndex = items.indexOfFirst { it.second == hwdecActive }
         with (AlertDialog.Builder(this)) {
             setSingleChoiceItems(items.map { it.first }.toTypedArray(), selectedIndex ) { dialog, idx ->
+                qualityController?.manualDecoder = true
                 MPVLib.setPropertyString("hwdec", items[idx].second)
                 dialog.dismiss()
             }
@@ -1692,6 +1728,74 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
         dialog.show()
     }
 
+    private fun showLiveStats(line: String) {
+        val pip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
+        binding.statsTextView.apply {
+            isVisible = liveStats && line.isNotBlank() && !pip
+            if (text.toString() != line) text = line
+        }
+    }
+
+    private fun showPlaybackOptions(restore: StateRestoreCallback) {
+        val controller = qualityController ?: return restore()
+        val prefs = getDefaultSharedPreferences(applicationContext)
+        val key = controller.mediaKey
+        val current = prefs.getString(PlaybackPolicy.SYNC, PlaybackPolicy.AUTO)
+        val options = arrayOf(
+            if (liveStats) "재생 정보 숨기기" else "재생 정보 표시",
+            "자동 동기화", "오디오 기준", "화면 기준 (오디오 리샘플링)",
+            "같은 장면 동기화 비교 · 10초씩", "디코더 비교 · HW+ / HW / SW",
+            "이 영상 형식의 디코더 선택 초기화", "진단 기록 보기 · 복사"
+        )
+        val title = android.widget.TextView(this).apply {
+            val dp = resources.displayMetrics.density
+            setPadding((20*dp).toInt(), (12*dp).toInt(), (20*dp).toInt(), (8*dp).toInt())
+            text = controller.qualityDescription + "\n" + controller.monitor.details
+            textSize = 13f
+        }
+        val syncOptions = listOf(PlaybackPolicy.AUTO, PlaybackPolicy.AUDIO, PlaybackPolicy.DISPLAY)
+        val selected = syncOptions.indexOf(current)
+        if (selected >= 0) options[selected + 1] += "   ✓"
+        AlertDialog.Builder(this).setCustomTitle(title).setItems(options) { _, i ->
+            if (!playerInitialized || controller !== qualityController) return@setItems
+            when (i) {
+                0 -> {
+                    liveStats = !liveStats
+                    prefs.edit().putBoolean(PlaybackPolicy.STATS, liveStats).apply()
+                    statsFPS = !liveStats && prefs.getString("stats_mode", "") == "native_fps"
+                    showLiveStats(controller.monitor.line)
+                }
+                in 1..3 -> {
+                    prefs.edit().putString(PlaybackPolicy.SYNC, syncOptions[i-1]).apply()
+                    controller.pacing.settings()
+                }
+                4, 5 -> {
+                    val run = PlaybackComparison(this, controller, i == 5) {
+                        comparison = null
+                        if (playerInitialized && controller === qualityController) restore()
+                    }
+                    comparison = run
+                    run.start()
+                    return@setItems
+                }
+                6 -> {
+                    if (key != null) prefs.edit().remove(key).apply()
+                    showToast("다음 재생부터 기본 디코더를 사용합니다.")
+                }
+                7 -> {
+                    if (!OwlDiagnostics.enabled(this)) {
+                        AlertDialog.Builder(this).setTitle("성능 진단 기록")
+                            .setMessage("설정에서 성능 진단 기록을 켜면 다음 영상부터 프레임 정보를 기록합니다.")
+                            .setPositiveButton("다음 재생부터 기록") { _, _ -> OwlDiagnostics.setEnabled(this, true) }
+                            .setNegativeButton("닫기", null).setOnDismissListener { restore() }.show()
+                    } else { OwlDiagnostics.showReport(this); restore() }
+                    return@setItems
+                }
+            }
+            restore()
+        }.setOnCancelListener { restore() }.setNegativeButton("닫기") { _, _ -> restore() }.show()
+    }
+
     private fun openTopMenu() {
         val restoreState = pauseForDialog()
 
@@ -1760,6 +1864,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
                 MenuItem(R.id.chapterNext) {
                     MPVLib.command(arrayOf("add", "chapter", "1")); true
                 },
+                MenuItem(R.id.playbackInfoBtn) { showPlaybackOptions(restoreState); false },
                 MenuItem(R.id.advancedBtn) { openAdvancedMenu(restoreState); false },
                 MenuItem(R.id.orientationBtn) {
                     autoRotationMode = "manual"
@@ -2019,6 +2124,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
     }
 
     private fun updatePlaybackPos(position: Int) {
+        if (userIsOperatingSeekbar) return
         binding.playbackPositionTxt.text = Utils.prettyTime(position)
         if (useTimeRemaining) {
             val diff = psc.durationSec - position
@@ -2333,7 +2439,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
     }
 
     override fun event(eventId: Int) {
-        if (eventId == MpvEvent.MPV_EVENT_PLAYBACK_RESTART && !OwlSession.ending) {
+        if (eventId == MpvEvent.MPV_EVENT_PLAYBACK_RESTART && !sourceReachedPlayback && !OwlSession.ending) {
             sourceReachedPlayback = true
             MPVLib.getPropertyString("path")?.let { SeenVideos.markPlayed(applicationContext, it) }
         }
@@ -2399,6 +2505,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
             PropertyChange.Init -> {
                 mightWantToToggleControls = false
 
+                swipe.clear()
                 initialSeek = (psc.position / 1000f)
                 initialBright = Utils.getScreenBrightness(this) ?: 0.5f
                 with (audioManager!!) {
@@ -2430,14 +2537,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
                 val newPosExact = (initialSeek + diff).coerceIn(0f, duration)
                 val newPos = newPosExact.roundToInt()
                 val newDiff = (newPosExact - initialSeek).roundToInt()
-                if (smoothSeekGesture) {
-                    player.timePos = newPosExact.toDouble() // (exact seek)
-                } else {
-                    // seek faster than assigning to timePos but less precise
-                    MPVLib.command(arrayOf("seek", "$newPosExact", "absolute+keyframes"))
-                }
-                // Note: don't call updatePlaybackPos() here because mpv will seek a timestamp
-                // actually present in the file, and not the exact one we specified.
+                preview(newPosExact.toDouble(), swipe)
 
                 val posText = Utils.prettyTime(newPos)
                 val diffText = Utils.prettyTime(newDiff, true)
@@ -2460,6 +2560,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
                 gestureTextView.text = getString(R.string.ui_brightness, newBrightPercent)
             }
             PropertyChange.Finalize -> {
+                swipe.finish()?.let { player.timePos = it }
                 if (pausedForSeek == 1)
                     player.paused = false
                 gestureTextView.visibility = View.GONE
@@ -2508,7 +2609,7 @@ open class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesture
         // stream type used with AudioManager
         private const val STREAM_TYPE = AudioManager.STREAM_MUSIC
         // precision used by seekbar (1/s)
-        private const val SEEK_BAR_PRECISION = 2
+        private const val SEEK_BAR_PRECISION = 100
 
         private const val KEY_SCREEN_MODE = "owl_screen_mode"
         private const val KEY_SUB_POS = "owl_sub_pos"

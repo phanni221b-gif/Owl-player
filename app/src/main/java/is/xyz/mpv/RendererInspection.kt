@@ -10,6 +10,7 @@ internal object RendererInspection : MPVLib.EventObserver {
     }
     fun reset() = requests.reset()
     fun latest() = requests.latest()
+    fun consumeTiming() = requests.consumeTiming()
     fun request() {
         if (!active) return
         val id = requests.request() ?: return

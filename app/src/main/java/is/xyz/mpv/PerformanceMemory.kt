@@ -1,13 +1,13 @@
 package `is`.xyz.mpv
 
-/**
- * Remembers, until the app process ends, which source resolutions already stuttered with a CNN, so the
- * next video of the same size starts on Ultra instead of stuttering again for a few seconds.
- */
-internal object PerformanceMemory {
-    val reasons = setOf("performance_frame_drops", "gpu_time_budget")
-    private val buckets = mutableSetOf<ResolutionBucket>()
-    @Synchronized fun remember(bucket: ResolutionBucket) { buckets.add(bucket) }
-    @Synchronized fun limited(bucket: ResolutionBucket) = bucket in buckets
-    @Synchronized fun clear() = buckets.clear()
+/** A failed automatic clock choice expires. It never restricts a shader or quality level. */
+internal class PerformanceMemory(private val cooldownMs: Long = 120_000L) {
+    private val failures = mutableMapOf<String, Long>()
+    @Synchronized fun remember(key: String, now: Long) {
+        failures.entries.removeAll { it.value <= now }
+        failures[key] = now + cooldownMs
+    }
+    @Synchronized fun limited(key: String, now: Long) = (failures[key] ?: 0L) > now
+
+    companion object { val clocks = PerformanceMemory() }
 }

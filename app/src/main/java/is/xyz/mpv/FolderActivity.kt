@@ -27,6 +27,7 @@ import kotlinx.coroutines.currentCoroutineContext
 class FolderActivity : AppCompatActivity(R.layout.activity_folder) {
     private lateinit var recycler: RecyclerView
     private lateinit var emptyText: TextView
+    private var videoChanges: VideoChanges? = null
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private val adapter = VideoAdapter(this, lifecycleScope, ::playVideo, ::onVideoSelectionChanged)
     private lateinit var folderKey: String
@@ -133,7 +134,13 @@ class FolderActivity : AppCompatActivity(R.layout.activity_folder) {
             if (adapter.isSelectionMode()) adapter.clearSelection() else finish()
         }
 
+        videoChanges = VideoChanges(this) {
+            if (adapter.isSelectionMode() || fileJob?.isActive == true) false
+            else { rescanFolder(); true }
+        }
         showFolder()
+        // The last MediaStore insert may have completed before this screen registered.
+        if (MediaLibrary.cache.any { it.key == folderKey }) rescanFolder()
     }
 
     private fun onVideoSelectionChanged(count: Int) {
@@ -142,6 +149,7 @@ class FolderActivity : AppCompatActivity(R.layout.activity_folder) {
         findViewById<TextView>(R.id.videoSelectionCount).text = "${count}개 선택"
         findViewById<View>(R.id.videoRenameSelected).visibility = if (count == 1) View.VISIBLE else View.GONE
         if (::swipeRefresh.isInitialized) swipeRefresh.isEnabled = count == 0
+        if (count == 0) videoChanges?.schedule()
     }
 
     private fun showFolder() {
@@ -244,7 +252,7 @@ class FolderActivity : AppCompatActivity(R.layout.activity_folder) {
             val prepared = withContext(Dispatchers.Default) {
                 val startIndex = snapshot.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
                 val memoryPlaylist = Utils.makeMemoryPlaylist(snapshot.map { it.path?.takeIf { p -> p.isNotBlank() } ?: it.uri })
-                startIndex to memoryPlaylist
+                Triple(startIndex, memoryPlaylist, OwlLaunchState.localHints(snapshot))
             }
             val history = withContext(Dispatchers.IO) {
                 if (resume && ApvSettingsActivity.isResumeEnabled(this@FolderActivity))
@@ -252,6 +260,7 @@ class FolderActivity : AppCompatActivity(R.layout.activity_folder) {
             }
             activeVideo = video
             activePlaylist = snapshot
+            OwlLaunchState.playlistSizes = prepared.third
             OwlLaunchState.playlistStartIndex = prepared.first
             OwlLaunchState.resumePositionMs = history?.positionMs ?: -1L
             playerLauncher.launch(Intent(this@FolderActivity, MPVActivity::class.java).apply {

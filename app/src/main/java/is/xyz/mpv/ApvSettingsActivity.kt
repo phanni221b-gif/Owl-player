@@ -42,6 +42,13 @@ class ApvSettingsActivity : AppCompatActivity(R.layout.activity_apv_settings) {
             setOnCheckedChangeListener { _, checked -> applyMxGestures(this@ApvSettingsActivity, checked) }
         }
 
+        for ((id, key, default) in listOf(
+            Triple(R.id.matchVideoRate, PlaybackPolicy.MATCH, true),
+            Triple(R.id.showPlaybackStats, PlaybackPolicy.STATS, false)
+        )) findViewById<CheckBox>(id).apply {
+            isChecked = prefs.getBoolean(key, default)
+            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(key, checked).apply() }
+        }
         val modes = findViewById<RadioGroup>(R.id.upscaleModes)
         when (prefs.getString(KEY_MODE, MODE_BALANCED)) {
             MODE_SHARP -> modes.check(R.id.upscaleSharp)

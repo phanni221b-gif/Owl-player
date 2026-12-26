@@ -31,10 +31,13 @@ internal object OwlFileSafety {
             if (parent == root && File(path).name.lowercase() in STANDARD_TOP_LEVEL) return true
         }
         // Well-known mount namespaces even when the volume list is unavailable.
-        return path in setOf("/storage", "/storage/emulated", "/sdcard", "/mnt", "/mnt/media_rw",
+        // Canonical JVM paths on Windows include a drive letter and backslashes.
+        // Match Android mount aliases in their own namespace on every host.
+        val mount = if (File.separatorChar == '\\') path.substringAfter(':').replace('\\', '/') else path
+        return mount in setOf("/storage", "/storage/emulated", "/sdcard", "/mnt", "/mnt/media_rw",
             "/storage/self", "/storage/self/primary") ||
-            Regex("^/storage/emulated/\\d+$").matches(path) ||
-            Regex("^/storage/[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$").matches(path)
+            Regex("^/storage/emulated/\\d+$").matches(mount) ||
+            Regex("^/storage/[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$").matches(mount)
     }
 
     /** Validates a user-entered file name; returns null when it cannot be used as a single name. */

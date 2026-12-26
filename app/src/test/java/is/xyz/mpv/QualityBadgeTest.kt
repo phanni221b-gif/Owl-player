@@ -52,10 +52,15 @@ class QualityBadgeTest {
         assertEquals("Ultra · AI 대체됨 (GPU 부담)", QualityBadge.text(state(attempted = QualityMode.ULTRA, shader = "not_requested", reason = "gpu_time_budget")))
         assertEquals("Ultra · AI 대체됨 (앞서 끊김 · 앱 재시작 시 다시 시도)", QualityBadge.text(
             state(attempted = QualityMode.ULTRA, shader = "not_requested", reason = "recent_performance_fallback")))
-        PerformanceMemory.clear()
-        assertFalse(PerformanceMemory.limited(ResolutionBucket.SD))
-        PerformanceMemory.remember(ResolutionBucket.SD)
-        assertTrue(PerformanceMemory.limited(ResolutionBucket.SD)); assertFalse(PerformanceMemory.limited(ResolutionBucket.HD))
-        PerformanceMemory.clear()
+    }
+
+    @Test fun clockRetryIsScopedAndExpires() {
+        val memory = PerformanceMemory(500)
+        val key = "hevc-720p60-Ultra-120Hz"
+        assertFalse(memory.limited(key, 1000))
+        memory.remember(key, 1000)
+        assertTrue(memory.limited(key, 1499))
+        assertFalse(memory.limited("hevc-720p24-Ultra-120Hz", 1100))
+        assertFalse(memory.limited(key, 1500))
     }
 }

@@ -138,11 +138,11 @@ class FolderAdapter(
             bindUnseen(item)
             title.text = item.name
             val videos = if (FolderTree.isBranch(item)) {
-                "하위 폴더 ${item.subfolderCount}개 · ${item.videos.size} 비디오"
+                "하위 폴더 ${item.subfolderCount}개\n영상 ${item.videos.size}개"
             } else {
-                "${item.videos.size} 비디오"
+                "영상 ${item.videos.size}개"
             }
-            count.text = if (item.storageLabel.isBlank()) videos else "${item.storageLabel} · $videos"
+            count.text = if (item.storageLabel.isBlank()) videos else "${item.storageLabel}\n$videos"
             itemView.isActivated = selectedKeys.contains(item.key)
             itemView.setOnClickListener {
                 if (isSelectionMode()) toggleSelection(item) else onClick(item)

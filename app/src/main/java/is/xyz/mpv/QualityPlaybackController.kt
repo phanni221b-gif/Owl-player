@@ -15,7 +15,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /** One metadata decision per source, bounded render confirmation, and event-driven failure downgrade. */
-internal class QualityPlaybackController(context: Context, private val selectRenderer: (String) -> Unit) : MPVLib.EventObserver, MPVLib.LogObserver {
+internal class QualityPlaybackController(context: Context, val pacing: FramePacing,
+    private val playlistSizes: List<Pair<Int, Int>>, private val selectRenderer: (String) -> Unit) : MPVLib.EventObserver, MPVLib.LogObserver {
     private val app = context.applicationContext
     private val prefs = PreferenceManager.getDefaultSharedPreferences(app)
     private var configuration = QualityPreferences.read(app)
@@ -26,7 +27,39 @@ internal class QualityPlaybackController(context: Context, private val selectRen
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var metadataJob: Job? = null
     private var confirmation: Job? = null
-    private val performanceGuard = PerformanceGuard()
+    val monitor = PlaybackMonitor(app, pacing)
+    private var sampling: Job? = null
+    private var warmup: Job? = null
+    private var speed = 1.0
+    private var playingScreen = false
+    private var gpuNext = false
+    private var currentDecoder: String? = null
+    val isComparing get() = comparing
+    private var activated = false
+    private var prefetch = false
+    private var appliedOptions: Map<String, String>? = null
+    var trialRunning = false
+    var manualDecoder = false
+    private var usingProfile = false
+    var onSourceChanged: (() -> Unit)? = null
+    val mediaKey get() = source?.let { DecoderPolicy.key(it, attempted ?: effective, configuration.aiMaxModel) }
+    val qualityDescription get() = buildString {
+        append("요청 ").append(fallback?.candidates?.firstOrNull()?.label ?: configuration.base.label)
+        if (usingProfile && !manualDecoder) append(" · 디코더 최적값 사용")
+        append(" · 적용 ").append(if (comparing) "Ultra (비교)" else effective.label)
+        lastFallbackCode?.let { append(" · ").append(QualityBadge.reasonLabel(it)) }
+        if (shaderStatus == "bypassed_no_upscale") append(" · 확대 불필요")
+        if (shaderStatus == "awaiting_render_confirmation") append(" · 렌더 확인 중")
+    }
+    fun start() {
+        playingScreen = true; pacing.start(); startSampling()
+        if (activated) prepareNext(generation)
+    }
+    fun stop() {
+        playingScreen = false; sampling?.cancel(); warmup?.cancel()
+        monitor.reset(); pacing.stop()
+        if (!closed && !OwlSession.ending) setPrefetch(false)
+    }
     @Volatile private var generation = 0L
     @Volatile private var attemptNumber = 0L
     @Volatile private var closed = false
@@ -87,12 +120,20 @@ internal class QualityPlaybackController(context: Context, private val selectRen
                     val previous = configuration
                     configuration = QualityPreferences.read(app)
                     managedQuality = managedQuality || configuration.needsGpuNext || configuration != previous
-                    if (configuration != previous) PerformanceMemory.clear() // new settings deserve a fresh try
+                    if (configuration != previous || !managedQuality) appliedOptions = null
+                    sampling?.cancel(); warmup?.cancel()
+                    activated = false; currentDecoder = null
+                    if (usingProfile && !manualDecoder) MPVLib.setPropertyString("hwdec", "mediacodec,mediacodec-copy")
+                    usingProfile = false
+                    onSourceChanged?.invoke()
+                    monitor.begin(); pacing.source(null)
+                    setPrefetch(false)
                     effective = configuration.base; shaderStatus = "not_requested"; renderer = null; geometry = "unavailable"
                     comparing = false; activeShaderPath = null; lastFallbackCode = null
                     if (managedQuality) MPVLib.setOptionString("glsl-shaders", "")
                     val wantGpuNext = configuration.needsGpuNext || prefs.getBoolean("gpu_next", false)
                     if (wantGpuNext != preferredGpuNext) {
+                        appliedOptions = null
                         selectRenderer(if (wantGpuNext) "gpu-next,gpu" else "gpu")
                         preferredGpuNext = wantGpuNext
                         rendererTransitionUntil = android.os.SystemClock.elapsedRealtime() + 1_000
@@ -103,10 +144,21 @@ internal class QualityPlaybackController(context: Context, private val selectRen
                 MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> {
                     if (decided) geometryChanged() else decideWhenReady()
                 }
-                // Seeks and restarts briefly drop frames by design; never count them against the model.
-                MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> performanceGuard.reset()
+                MPVLib.MpvEvent.MPV_EVENT_SEEK -> monitor.seek()
+                MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                    monitor.restart()
+                    if (!activated) {
+                        activated = true
+                        currentDecoder = MPVLib.getPropertyString("hwdec-current")
+                        startSampling()
+                    }
+                }
                 MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                     generation++; attemptNumber++; metadataJob?.cancel(); confirmation?.cancel(); attempted = null
+                    sampling?.cancel(); warmup?.cancel()
+                    onSourceChanged?.invoke()
+                    activated = false; source = null; decided = false
+                    pacing.source(null); monitor.begin()
                     comparing = false; activeShaderPath = null; onBadge?.invoke(null)
                     pendingFailure = null; handler.removeCallbacks(failureFlush); phase(RendererAttemptPhase.IDLE)
                 }
@@ -133,9 +185,24 @@ internal class QualityPlaybackController(context: Context, private val selectRen
                         val hdr = SourceTransfer.hdr(gamma, MPVLib.getPropertyString("video-dec-params/gamma"),
                             MPVLib.getPropertyString("video-params/primaries"), codec)
                         source = SourceVideo(width, height, fps, hdr, codec)
+                        speed = MPVLib.getPropertyDouble("speed") ?: 1.0
+                        gpuNext = MPVLib.getPropertyString("current-vo") == "gpu-next"
                         fallback = QualityFallback(configuration.candidates(source!!))
+                        pacing.source(fps, "$codec:${width}x$height:$fps:$hdr:${fallback?.current}:${configuration.aiMaxModel}")
                         decided = true
                         applyCandidate(token)
+                        if (!closed && token == generation) {
+                            if (!manualDecoder && prefs.getString(ApvSettingsActivity.KEY_DECODER_MODE, "auto") == "auto") {
+                                val key = mediaKey
+                                val path = key?.let { prefs.getString(it, null) }
+                                if (path != null && path in DecoderPolicy.paths && MPVLib.getPropertyString("hwdec-current") != path) {
+                                    usingProfile = true
+                                    MPVLib.setPropertyString("hwdec", path)
+                                }
+                            }
+                            startSampling()
+                            prepareNext(token)
+                        }
                         return@launch
                     }
                     delay(100)
@@ -150,9 +217,6 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             val mode = chain.current ?: run { shaderStatus = "quality_options_failed_playback_retained"; report(); return }
             val rejected = QualityPolicy().rejection(mode, source!!, MPVLib.getPropertyString("current-vo") == "gpu-next")
             if (rejected != null) { chain.fail(rejected); lastFallbackCode = rejected; continue }
-            if (mode.neural && source?.bucket?.let(PerformanceMemory::limited) == true) {
-                chain.fail("recent_performance_fallback"); lastFallbackCode = "recent_performance_fallback"; continue
-            }
             attempted = mode; attemptNumber++; RendererInspection.reset(); comparing = false; activeShaderPath = null
             val attempt = attemptNumber
             pendingFailure = null; handler.removeCallbacks(failureFlush); phase(RendererAttemptPhase.OPTIONS)
@@ -160,11 +224,15 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             if (!managedQuality && mode == configuration.base) {
                 effective = mode; shaderStatus = "not_requested"; report(); return
             }
-            MPVLib.setOptionString("glsl-shaders", "") // overwrite the list; never stack model shaders
+            if (shaderStatus != "not_requested") MPVLib.setOptionString("glsl-shaders", "")
+            val options = QualityPlaybackOptions.options(mode, prefs, mode == configuration.base)
             var failedOption: String? = null
-            for ((name, value) in QualityPlaybackOptions.options(mode, prefs, mode == configuration.base)) {
+            for ((name, value) in options) {
+                // Don't resubmit identical live filters on every file or geometry change.
+                if (appliedOptions?.get(name) == value) continue
                 if (MPVLib.setOptionString(name, value) < 0) { failedOption = name; break }
             }
+            appliedOptions = if (failedOption == null) options else null
             if (failedOption != null) { chain.fail("option_rejected_" + failedOption); lastFallbackCode = "option_rejected"; shaderStatus = "option_failed"; report(); continue }
             effective = if (mode.neural) QualityMode.ULTRA else mode
             if (!mode.neural) { shaderStatus = "not_requested"; phase(RendererAttemptPhase.BASELINE); report(); return }
@@ -240,7 +308,7 @@ internal class QualityPlaybackController(context: Context, private val selectRen
                     phase(RendererAttemptPhase.CONFIRMED)
                     recordSource(logContext, "confirmed_pass " + sample + ", geometry=" + geometry)
                     report()
-                    watchPerformance(token, attempt, mode)
+                    monitor.reset()
                     return@launch
                 }
             }
@@ -248,27 +316,45 @@ internal class QualityPlaybackController(context: Context, private val selectRen
             downgrade(token, attempt, reason)
         }
     }
-    /** Runs inside the confirmation job, so every path that cancels or supersedes the attempt stops it. */
-    private suspend fun watchPerformance(token: Long, attempt: Long, mode: QualityMode) {
-        performanceGuard.reset()
-        while (!closed && token == generation && attempt == attemptNumber && shaderStatus == "loaded_and_rendered") {
-            delay(1000)
-            if (closed || token != generation || attempt != attemptNumber) return
-            val lost = listOf("frame-drop-count", "vo-delayed-frame-count")
-                .map { MPVLib.getPropertyDouble(it)?.takeIf(Double::isFinite)?.toLong() }
-            val total = if (lost.any { it == null }) null else lost.sumOf { it!! }
-            // GPU time of one frame from the last async render-pass summary (0/absent without timer queries).
-            RendererInspection.request()
-            RendererInspection.latest()?.let { RenderPassSummary.parse(it) }?.let { renderer = it }
-            val gpuNs = renderer?.averageNs?.takeIf { comparing.not() }
-            if (performanceGuard.sample(total, MPVLib.getPropertyBoolean("pause") == true, gpuNs, source?.fps)) {
-                val reason = performanceGuard.reason
-                recordSource(logContext, "performance_fallback mode=" + mode.name + ", reason=" + reason +
-                    ", lost_frames_10s=" + performanceGuard.lostInWindow + ", gpu_ns=" + (gpuNs ?: "n/a") +
-                    ", fps=" + (source?.fps ?: "n/a") + ", geometry=" + geometry)
-                source?.bucket?.let { PerformanceMemory.remember(it) }
-                downgrade(token, attempt, reason)
-                return
+    private fun setPrefetch(value: Boolean) {
+        if (value == prefetch || closed || OwlSession.ending) return
+        MPVLib.setPropertyString("prefetch-playlist", if (value) "yes" else "no")
+        prefetch = value
+    }
+
+    // Only the app's own local playlist can supply hints. Never open a new user URL speculatively.
+    private fun prepareNext(token: Long) {
+        warmup?.cancel()
+        if (playlistSizes.isEmpty() || !playingScreen || prefetch) return
+        warmup = scope.launch {
+            delay(2200)
+            if (closed || generation != token || monitor.deferPrefetch || !activated || trialRunning) return@launch
+            val index = MPVLib.getPropertyInt("playlist-pos") ?: return@launch
+            val (w, h) = playlistSizes.getOrNull(index + 1) ?: return@launch
+            setPrefetch(true)
+            val next = SourceVideo(w, h, null, null, "")
+            val mode = configuration.candidates(next).firstOrNull() ?: return@launch
+            if (mode.neural) {
+                // Verify/install off the UI thread. No shader is submitted until actual HDR,
+                // frame dimensions and the destination rectangle have been checked.
+                try { NeuralAssets.install(app, NeuralModel.forMode(mode, configuration.aiMaxModel)) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { /* Normal load validates and reports any real failure. */ }
+            }
+        }
+    }
+
+    private fun startSampling() {
+        if (closed || !playingScreen || !activated || sampling?.isActive == true) return
+        val media = source ?: return
+        val token = generation
+        val diagnostics = OwlDiagnostics.enabled(app)
+        sampling = scope.launch {
+            while (playingScreen && !closed && token == generation && !OwlSession.ending) {
+                if (prefetch && (monitor.deferPrefetch || trialRunning)) setPrefetch(false)
+                monitor.tick(media, if (comparing) "Ultra" else effective.label, comparing || trialRunning,
+                    gpuNext, currentDecoder, diagnostics, speed)
+                delay(1000)
             }
         }
     }
@@ -285,8 +371,6 @@ internal class QualityPlaybackController(context: Context, private val selectRen
         attemptNumber++
         confirmation?.cancel(); confirmation = null
         fallback?.fail(reason)
-        // A stutter means every CNN is too heavy here: go straight to Ultra instead of trying the next model.
-        if (reason in PerformanceMemory.reasons) while (fallback?.current?.neural == true) fallback?.fail("skipped_after_" + reason)
         lastFallbackCode = reason; comparing = false; activeShaderPath = null
         shaderStatus = "load_failed"; report()
         scope.launch { applyCandidate(token) }
@@ -330,11 +414,12 @@ internal class QualityPlaybackController(context: Context, private val selectRen
         if (closed) return false
         if (on == comparing) return true
         if (on && !QualityBadge.comparable(badgeState())) return false
+        if (trialRunning) return false
         val path = activeShaderPath ?: return false
         comparing = on
         MPVLib.setOptionString("glsl-shaders", if (on) "" else path)
         // Re-enabling recompiles the hook; never count that hitch, or the compare itself, as model frame loss.
-        performanceGuard.reset()
+        monitor.reset()
         recordSource(logContext, "ab_compare=" + (if (on) "model_off" else "model_on") + ", geometry=" + geometry)
         report()
         return true
@@ -361,12 +446,32 @@ internal class QualityPlaybackController(context: Context, private val selectRen
     fun close() {
         if (closed) return
         closed = true; generation++; attemptNumber++; phase(RendererAttemptPhase.IDLE)
+        pacing.close(); monitor.onInfo = null; onSourceChanged = null
         MPVLib.removeObserver(this); MPVLib.removeLogObserver(this); RendererInspection.detach()
         handler.removeCallbacksAndMessages(null); scope.cancel()
     }
-    override fun eventProperty(property: String) { if (property == "osd-dimensions") geometryChanged() }
+    override fun eventProperty(property: String) {
+        if (property == "osd-dimensions") geometryChanged()
+        if (property == "hwdec-current") handler.post {
+            if (!closed && !OwlSession.ending) currentDecoder = MPVLib.getPropertyString("hwdec-current")
+        }
+    }
     override fun eventProperty(property: String, value: Long) {}
-    override fun eventProperty(property: String, value: Boolean) {}
-    override fun eventProperty(property: String, value: String) {}
+    override fun eventProperty(property: String, value: Boolean) {
+        if (property != "pause" && property != "paused-for-cache") return
+        handler.post {
+            if (closed) return@post
+            if (property == "pause") {
+                monitor.paused = value; monitor.reset(); pacing.pause(value)
+            } else monitor.cache(value)
+        }
+    }
+    override fun eventProperty(property: String, value: String) {
+        if (property == "speed") handler.post {
+            if (closed) return@post
+            speed = value.toDoubleOrNull() ?: 1.0
+            pacing.playSpeed(speed); monitor.reset()
+        }
+    }
     override fun eventProperty(property: String, value: Double) { if (property == "video-zoom") geometryChanged() }
 }

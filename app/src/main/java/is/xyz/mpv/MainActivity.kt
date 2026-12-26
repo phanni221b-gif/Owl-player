@@ -36,6 +36,7 @@ import kotlinx.coroutines.currentCoroutineContext
 class MainActivity : AppCompatActivity(R.layout.activity_main) {
     private lateinit var recycler: RecyclerView
     private lateinit var emptyText: TextView
+    private var videoChanges: VideoChanges? = null
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var browseControls: View
     private lateinit var storageButton: Button
@@ -147,6 +148,10 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
                 if (currentFolders.isNotEmpty()) applySort()
                 if (changed && foregroundEntries > 1 && scans.completed) loadFolders(force = true)
             }, stateChanged = {})
+        videoChanges = VideoChanges(this) {
+            if (adapter.isSelectionMode() || (BuildConfig.FLAVOR == "allstorage" && !hasAllFilesAccess())) false
+            else { loadFolders(force = true); true }
+        }
         StorageChangeObserver(this, lifecycleScope) { refreshStorageRoots(force = true); loadFolders(force = true) }
         ensureAccess()
     }
@@ -212,6 +217,7 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
         findViewById<TextView>(R.id.mainSelectionCount).text = "${count}개 선택"
         findViewById<View>(R.id.mainRenameSelected).visibility = if (count == 1) View.VISIBLE else View.GONE
         if (::swipeRefresh.isInitialized) swipeRefresh.isEnabled = count == 0
+        if (count == 0) videoChanges?.schedule()
     }
 
     private fun updateGridSpan() {

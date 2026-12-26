@@ -5,8 +5,6 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -14,7 +12,7 @@ import androidx.metrics.performance.JankStats
 import androidx.recyclerview.widget.RecyclerView
 import java.util.Locale
 
-/** Read-only diagnostics. No polling or frame listener exists while disabled. */
+/** Optional read-only diagnostics. One sampler is shared with the player HUD. */
 object OwlDiagnostics {
     private const val PREFS = "owl_diagnostics"
     private data class Frames(var total: Long = 0, var jank: Long = 0, var longestNs: Long = 0,
@@ -67,9 +65,12 @@ object OwlDiagnostics {
         context.getSharedPreferences(PREFS, 0).edit().putBoolean("enabled", value).apply()
     }
 
-    fun attach(activity: Activity, owner: LifecycleOwner, recycler: RecyclerView? = null,
-        playbackReady: (() -> Boolean)? = null) {
-        val handler = Handler(Looper.getMainLooper())
+    @Synchronized internal fun playbackSample(line: String) {
+        if (samples.size >= 300) samples.removeFirst()
+        samples.addLast(line)
+    }
+
+    fun attach(activity: Activity, owner: LifecycleOwner, recycler: RecyclerView? = null) {
         var tracker: JankStats? = null
         var active = false
         val scrolling = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -77,34 +78,8 @@ object OwlDiagnostics {
         val scrollListener = object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(view: RecyclerView, state: Int) { scrolling.set(state != RecyclerView.SCROLL_STATE_IDLE) }
         }
-        val poll = object : Runnable {
-            override fun run() {
-                if (!active || !enabled(activity)) return
-                if (playbackReady?.invoke() == true) {
-                    // Names and types checked against the pinned mpv DOCS/man/input.rst.
-                    // Unavailable values remain n/a; no setter/command is used.
-                    fun number(key: String) = runCatching { MPVLib.getPropertyDouble(key)?.toString() }.getOrNull() ?: "n/a"
-                    fun text(key: String) = runCatching { MPVLib.getPropertyString(key) }.getOrNull() ?: "n/a"
-                    fun flag(key: String) = runCatching { MPVLib.getPropertyBoolean(key)?.toString() }.getOrNull() ?: "n/a"
-                    RendererInspection.request()
-                    val refresh = activity.windowManager.defaultDisplay.refreshRate
-                    val line = "t=" + SystemClock.elapsedRealtime() + " ms, Display=" + refresh + " Hz, " +
-                        listOf("estimated-vf-fps", "frame-drop-count", "decoder-frame-drop-count", "avsync",
-                            "total-avsync-change", "vo-delayed-frame-count", "demuxer-cache-duration")
-                            .joinToString(", ") { it + "=" + number(it) } +
-                        ", current-vo=" + text("current-vo") + ", hwdec-current=" + text("hwdec-current") + ", paused-for-cache=" + flag("paused-for-cache") +
-                        ", renderer-pass-summary=" + (RendererInspection.latest() ?: "n/a")
-                    synchronized(this@OwlDiagnostics) {
-                        if (samples.size >= 300) samples.removeFirst()
-                        samples.addLast(line)
-                    }
-                }
-                handler.postDelayed(this, 1000)
-            }
-        }
         val stop: () -> Unit = {
             active = false
-            handler.removeCallbacks(poll)
             tracker?.isTrackingEnabled = false
             tracker = null
             recycler?.removeOnScrollListener(scrollListener)
@@ -131,7 +106,6 @@ object OwlDiagnostics {
                         f.states[state] = (f.states[state] ?: 0L) + 1
                     }
                 }
-                if (playbackReady != null) handler.post(poll)
             }
             override fun onStop(owner: LifecycleOwner) { stop(); stoppers.remove(stop) }
             override fun onDestroy(owner: LifecycleOwner) { stop(); stoppers.remove(stop) }

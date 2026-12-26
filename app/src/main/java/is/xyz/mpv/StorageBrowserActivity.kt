@@ -292,7 +292,8 @@ class StorageBrowserActivity : AppCompatActivity(R.layout.activity_storage_brows
         launchJob = lifecycleScope.launch {
             val prepared = withContext(Dispatchers.Default) {
                 val index = snapshot.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
-                index to Utils.makeMemoryPlaylist(snapshot.map { it.path?.takeIf { path -> path.isNotBlank() } ?: it.uri })
+                val memoryPlaylist = Utils.makeMemoryPlaylist(snapshot.map { it.path?.takeIf { path -> path.isNotBlank() } ?: it.uri })
+                Triple(index, memoryPlaylist, OwlLaunchState.localHints(snapshot))
             }
             val history = withContext(Dispatchers.IO) {
                 if (ApvSettingsActivity.isResumeEnabled(this@StorageBrowserActivity))
@@ -300,6 +301,7 @@ class StorageBrowserActivity : AppCompatActivity(R.layout.activity_storage_brows
             }
             activeVideo = video
             activePlaylist = snapshot
+            OwlLaunchState.playlistSizes = prepared.third
             OwlLaunchState.playlistStartIndex = prepared.first
             OwlLaunchState.resumePositionMs = history?.positionMs ?: -1L
             playerLauncher.launch(Intent(this@StorageBrowserActivity, MPVActivity::class.java).apply {
