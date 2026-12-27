@@ -115,10 +115,15 @@ internal class FramePacing(private val view: SurfaceView) :
             lastOverride = hz
         }
         val rate = PlaybackPolicy.rate(sourceFps, speed, !inPip && !unstable)
-        hint(if (!paused && match) rate else 0f)
+        val mode = display.mode
+        val supported = display.supportedModes.filter {
+            it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight
+        }.map { it.refreshRate }
+        val canMatch = match && PlaybackPolicy.matchable(rate, supported)
+        hint(if (!paused && canMatch) rate else 0f)
         val limited = key()?.let { it == fallbackKey ||
             PerformanceMemory.clocks.limited(it, android.os.SystemClock.elapsedRealtime()) } == true
-        val desired = PlaybackPolicy.sync(trial ?: choice, if (limited) 0f else rate, hz, original)
+        val desired = PlaybackPolicy.sync(trial ?: choice, if (limited || !canMatch) 0f else rate, hz, original)
         if (sync != desired) {
             MPVLib.setPropertyString("video-sync", desired)
             sync = MPVLib.getPropertyString("video-sync") ?: original

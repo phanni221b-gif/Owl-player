@@ -18,6 +18,16 @@ class PlaybackPolicyTest {
         assertEquals("display-vdrop", PlaybackPolicy.sync("auto", 30f, 60f, "display-vdrop"))
         assertEquals("audio", PlaybackPolicy.sync("audio", 30f, 60f, "audio"))
     }
+    @Test fun fixedPanelNeverRequestsAThrottledAppRate() {
+        assertFalse(PlaybackPolicy.matchable(30f, listOf(60f)))
+        assertFalse(PlaybackPolicy.matchable(30f, listOf(60f, 60f)))
+        assertFalse(PlaybackPolicy.matchable(25f, listOf(60f, 120f)))
+        assertTrue(PlaybackPolicy.matchable(23.976f, listOf(60f, 120f)))
+        assertTrue(PlaybackPolicy.matchable(25f, listOf(50f, 60f)))
+        assertEquals("audio", PlaybackPolicy.sync("auto", 0f, 60f, "audio"))
+        assertEquals("display-resample", PlaybackPolicy.sync("display-resample", 0f, 60f, "audio"))
+    }
+
     @Test fun speedAndWindowChangesReleaseTheHint() {
         assertEquals(60f, PlaybackPolicy.rate(30.0,2.0,true))
         assertEquals(0f, PlaybackPolicy.rate(30.0,1.0,false))

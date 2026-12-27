@@ -23,6 +23,14 @@ internal object PlaybackPolicy {
         return multiple >= 1 && abs(hz - rate * multiple) / hz < 0.002f
     }
 
+    // A hint on a fixed panel can cap app rendering without changing the physical mode.
+    // Offer automatic clock changes only when the display has a matching alternative.
+    fun matchable(rate: Float, supported: List<Float>): Boolean {
+        if (rate <= 0f) return false
+        val first = supported.firstOrNull() ?: return false
+        return supported.any { abs(it - first) > 0.01f } && supported.any { aligned(rate, it) }
+    }
+
     fun sync(choice: String, rate: Float, hz: Float, original: String): String = when (choice) {
         DISPLAY, AUDIO -> choice
         else -> if (original == AUDIO && aligned(rate, hz) && hz / rate > 1.5f) DISPLAY else original
