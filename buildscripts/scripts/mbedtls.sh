@@ -21,5 +21,7 @@ fi
 # since 3.6.6 mbedTLS defaults to /dev/random, which is known to block unnecessarily
 ./scripts/config.py set MBEDTLS_PLATFORM_DEV_RANDOM '"/dev/urandom"'
 
+# mpv links these static archives into libmpv.so. Retain the upstream optimization level.
+export CFLAGS="${CFLAGS:--O2} -fPIC"
 make -j$cores no_test
 make DESTDIR="$prefix_dir" install
